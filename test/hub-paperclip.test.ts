@@ -30,7 +30,7 @@ const advance = (ms: number) => vi.setSystemTime(Date.now() + ms);
 
 function world(o: { configured?: boolean } = {}) {
   const { hub, state, env } = makeHub({ LINEAR_CLIENT_ID__ACME: "cid", LINEAR_CLIENT_SECRET__ACME: "csecret" });
-  seedConfig(state, { workspaces: [{ name: "acme", linear: "acme", slack: null, chat: null }], routes: [paperclipRoute({ name: "shop", team: "SHP", project: PROJECT, repo: REPO })], connectors: [connectorLine(2)], limits: { maxThreads: 3, costCap: 10, proactive: false } });
+  seedConfig(state, { workspaces: [{ name: "acme", channels: [{ kind: "linear", tenant: "org-acme", pairs: [] }], chat: null }], routes: [paperclipRoute({ name: "shop", team: "SHP", project: PROJECT, repo: REPO })], connectors: [connectorLine(2)], limits: { maxThreads: 3, costCap: 10, proactive: false } });
   const fake = new FakePaperclip();
   const api = linearApi();
   mockFetch(fake.responder, api.responder);
@@ -52,7 +52,7 @@ function world(o: { configured?: boolean } = {}) {
     await tick();
     await kick();
   };
-  const add = (linear = true): string => hub.sv.create({ title: "SHP-12 Fix the export date", text: "The export shows yesterday's date.", criteria: ["the export shows today"] }, { project: "shop", workflow: "feature", ws: "acme", runner: "paperclip" }, Date.now(), linear ? { session: "sess-1", issue: "issue-1", ws: "acme" } : undefined);
+  const add = (linear = true): string => hub.sv.create({ title: "SHP-12 Fix the export date", text: "The export shows yesterday's date.", criteria: ["the export shows today"] }, { project: "shop", workflow: "feature", ws: "acme", runner: "paperclip" }, Date.now(), linear ? { kind: "linear", ws: "acme", thread: "sess-1", item: "issue-1", ref: "SHP-12" } : undefined);
   const task = (id = "sv-1") => q("SELECT * FROM task WHERE id = ?", id)[0];
   const job = (id = "sv-1") => {
     const j = q<{ ref: string; state: string | null; opener: string | null }>("SELECT * FROM job WHERE task_id = ?", id)[0];
@@ -94,6 +94,7 @@ describe("open", () => {
     const i = w.issue();
     expect(i).toMatchObject({ title: "[sv-1] SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
     expect(i.description).toContain("The export shows yesterday's date.");
+    expect(i.description.endsWith("\n\nSource: kittu sv-1 linear SHP-12")).toBe(true); // the neutral tail: one line, no `Linear:` line
     expect(w.job()).toMatchObject({ ref: i.identifier, opener: "vps", state: expect.objectContaining({ issue: i.id, key: i.identifier }) });
     expect(w.cmds()).toEqual([{ verb: "start", outcome: "acked" }]);
     expect(w.task()).toMatchObject({ phase: "starting", runner: "paperclip" });
@@ -122,6 +123,21 @@ describe("open", () => {
     await w.drive();
     expect(w.task().phase).toBe("queued");
     expect(w.fake.seen).toEqual([]);
+  });
+});
+
+describe("both say wires (Kittu's docs/channel-plugins-design.md §3.6)", () => {
+  it("a labelled `reply` section (this hub) and an older hub's unlabelled `linear` section each post one comment under their heading", async () => {
+    const w = world();
+    const { issue } = await w.running();
+    expect(w.reply("sv-1", "first, the new wire", "n1")).toBe("stored");
+    await w.drive();
+    await w.drive();
+    const n = w.q<{ n: number }>("SELECT MAX(n) AS n FROM attempt WHERE task_id = 'sv-1'")[0].n;
+    w.state.db.prepare("INSERT INTO thread_cmd (task_id, attempt, verb, body, created_at) VALUES ('sv-1', ?, 'say', ?, ?)").run(n, JSON.stringify({ sections: [{ source: "linear", text: "then the old wire" }] }), Date.now());
+    await w.drive();
+    await w.drive();
+    expect(w.fake.kittuComments(issue).map((c) => c.body)).toEqual(["Reply from Slack (via Kittu):\nfirst, the new wire", "Reply from Linear (via Kittu):\nthen the old wire"]);
   });
 });
 

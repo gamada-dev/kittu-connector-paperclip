@@ -148,7 +148,7 @@ export class PaperclipAdapter implements RunnerAdapter {
   /** One comment with the say's sections; its clientRequestId is the say key's UUID v5, so a repeat answers the first comment. Kittu's pause hold (over the cost cap) is released first: Paperclip
    * refuses a board comment on a paused tree; a pause it still names is released too when it is Kittu's (a retried stop), never when M made it (`paused`). `resume` only on a status Paperclip takes
    * it on (a person's comment wakes the assignee anyway, and reopens a done or blocked issue for a follow-up round). A merge notice is not posted to a done or cancelled issue: it would reopen it and
-   * wake the agent for nothing. A say ends Kittu's halt (the issue runs again). While a question interaction waits (`ask`), M's reply (a say of Linear or Slack sections only) answers it instead
+   * wake the agent for nothing. A say ends Kittu's halt (the issue runs again). While a question interaction waits (`ask`), M's reply (a say of reply sections only: REPLY_SOURCES) answers it instead
    * (`respond`: an option by its number, id or label, else the written answer); one Paperclip no longer takes (answered elsewhere, superseded, the issue closed) or a reply that fits none of its
    * answers goes as the comment. A retried say finds its own answer saved and posts nothing more. */
   async say(j: Envelope, s: Say): Promise<{ state: PaperclipState }> {

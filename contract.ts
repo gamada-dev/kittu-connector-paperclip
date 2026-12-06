@@ -25,10 +25,12 @@ export interface Envelope {
   start?: number;
 }
 
-/** A section of a say: its source (`linear`, `slack`, `review`, `checks`, `followup`, `merged`) and its text; the adapter adds its runner's labels. */
+/** A section of a say: its source (`reply`, `review`, `checks`, `followup`, `merged`), its text and its `label`, the fixed heading the adapter prints ("Reply from Linear"; Kittu's
+ * docs/channel-plugins-design.md §3.6). A hub before that change sent `linear` and `slack` for a person's reply and no label: an adapter reads both until every hub sends labels. */
 export interface Section {
   source: string;
   text: string;
+  label?: string;
 }
 export interface Say {
   round?: number;

@@ -37,22 +37,30 @@ export const neutralise = (s: string): string => s.replace(/[\x00-\x08\x0b\x0c\x
 
 export const firstLine = (s: string): string => s.trimStart().split("\n", 1)[0].trim();
 
-/** The labels of a say's sections. A source with no label here is skipped. */
+/** The labels of an older hub's say sections, which carry no `label`: a source with none here (and no label of its own) is skipped. Kittu's channel-plugins change (its
+ * docs/channel-plugins-design.md §3.6) sends each section's label instead, with the sources `reply`, `review`, `checks`, `followup` and `merged`; both are read until every hub sends labels. */
 export const SAY_LABELS: Record<string, string> = {
-  linear: "Reply from Linear (via Kittu):",
-  slack: "Reply from Slack (via Kittu):",
-  review: "Review on GitHub (via Kittu):",
-  checks: "Checks failed on GitHub (via Kittu):",
-  followup: "Follow-up timer (via Kittu):",
-  merged: "Merged on GitHub (via Kittu):",
+  linear: "Reply from Linear",
+  slack: "Reply from Slack",
+  review: "Review on GitHub",
+  checks: "Checks failed on GitHub",
+  followup: "Follow-up timer",
+  merged: "Merged on GitHub",
 };
 export const SAY_MAX = 20_000;
+const LABEL_MAX = 100;
 
-/** The comment a `say` posts: one labelled section per source, each text neutralised and any label-like `(via Kittu)` broken, so text from outside cannot open a section of its own. "" when no
- * section has a label. At most SAY_MAX characters. */
+/** A section's heading without ` (via Kittu):`: its own label (one line, neutralised, a label-like `(via Kittu)` broken, at most LABEL_MAX), else its source's in SAY_LABELS, else "" (skipped). */
+export function sectionLabel(x: Section): string {
+  const own = typeof x.label === "string" ? neutralise(x.label).replace(/\s+/g, " ").replace(/\(via kittu\)/gi, "(quoted)").trim().slice(0, LABEL_MAX) : "";
+  return own || (Object.hasOwn(SAY_LABELS, x.source) ? SAY_LABELS[x.source] : "");
+}
+
+/** The comment a `say` posts: one labelled section each (`<label> (via Kittu):`), each text neutralised and any label-like `(via Kittu)` broken, so text from outside cannot open a section of its
+ * own. "" when no section has a label. At most SAY_MAX characters. */
 export function sayText(sections: Section[]): string {
   const quote = (t: string): string => neutralise(t).replace(/\(via kittu\)/gi, "(quoted)");
-  return sections.filter((x) => Object.hasOwn(SAY_LABELS, x.source)).map((x) => `${SAY_LABELS[x.source]}\n${quote(x.text)}`).join("\n\n").slice(0, SAY_MAX);
+  return sections.filter((x) => sectionLabel(x)).map((x) => `${sectionLabel(x)} (via Kittu):\n${quote(x.text)}`).join("\n\n").slice(0, SAY_MAX);
 }
 
 /** The pull request URL of the route's own repository in a comment (D14), case-insensitive, normalised to the route's spelling; the first one. */
@@ -144,8 +152,8 @@ export interface Ask {
   summaryMarkdown: string | null;
 }
 
-/** The say sections that are M's reply (an answer to a question); a say with any other section (a review, checks, a merge, a timer) is a comment. */
-export const REPLY_SOURCES = new Set(["linear", "slack"]);
+/** The say sections that are M's reply (an answer to a question): `reply`, or an older hub's `linear` and `slack`; a say with any other section (a review, checks, a merge, a timer) is a comment. */
+export const REPLY_SOURCES = new Set(["reply", "linear", "slack"]);
 
 /** The question's text for a `waiting` line: the title and summary, each question's prompt with its options numbered (the recommended one marked), and how to reply. Neutralised, at most 4000. */
 export function askText(a: Ask): string {

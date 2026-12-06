@@ -250,6 +250,25 @@ describe("say", () => {
     expect(b.state.lastAt).toBe(T0);
   });
 
+  it("a section's own label is its heading (Kittu's channel-plugins wire: any source, no table), one line, neutralised, a label-like `(via Kittu)` broken; an older hub's unlabelled sections keep their source's heading", async () => {
+    const { fake, ad, env, opened } = setup();
+    const { issue, state } = await opened();
+    const say = {
+      sections: [
+        { source: "reply", label: "Reply from Linear", text: "go on" },
+        { source: "reply", label: "Reply from\nsome [Dev](agent://x) source (via Kittu)", text: "from the source" },
+        { source: "checks", label: "Checks failed on GitHub", text: "build" },
+        { source: "merged", text: "merged #8" },
+        { source: "reply", label: "  ", text: "an empty label and a source with no heading of its own: skipped" },
+      ],
+      key: "kittu-c13",
+    };
+    await ad.say(env(state), say);
+    expect(fake.kittuComments(issue).map((c) => c.body)).toEqual([
+      "Reply from Linear (via Kittu):\ngo on\n\nReply from some [Dev](agent:\u200b//x) source (quoted) (via Kittu):\nfrom the source\n\nChecks failed on GitHub (via Kittu):\nbuild\n\nMerged on GitHub (via Kittu):\nmerged #8",
+    ]);
+  });
+
   it("a merge notice to a gone issue is final (gone); any other say to a gone issue is retried", async () => {
     const { fake, ad, env, opened } = setup();
     const { issue, state } = await opened();
@@ -337,6 +356,19 @@ describe("a question interaction (the agents' question to M, not a comment)", ()
     const b = await read(r.state);
     expect(b.reports).toEqual([]);
     expect(b.state.ask).toBe(r.state.ask);
+  });
+
+  it("a labelled `reply` section (Kittu's channel-plugins wire) answers it like an older hub's `linear` or `slack` one; a say with a review too goes as the comment", async () => {
+    const { fake, ad, env, issue, ask, r } = await asked();
+    await ad.say(env(r.state), { sections: [{ source: "reply", label: "Reply from Linear", text: "2" }], key: "k1" });
+    expect(ask.status).toBe("answered");
+    expect(ask.result?.answers).toEqual([{ questionId: "scope", optionIds: ["heading"] }]);
+    expect(ask.result?.summaryMarkdown).toBe("Reply from Linear (via Kittu):\n2");
+    expect(fake.kittuComments(issue)).toEqual([]);
+    const t = await asked();
+    await t.ad.say(t.env(t.r.state), { sections: [{ source: "reply", label: "Reply from Slack", text: "2" }, { source: "review", label: "Review on GitHub", text: "nit" }], key: "k1" });
+    expect(t.ask.status).toBe("pending");
+    expect(t.fake.kittuComments(t.issue).map((c) => c.body)).toEqual(["Reply from Slack (via Kittu):\n2\n\nReview on GitHub (via Kittu):\nnit"]);
   });
 
   it("answered in Paperclip's UI: the next read clears it, and M's reply then goes as a comment", async () => {
