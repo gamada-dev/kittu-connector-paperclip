@@ -92,7 +92,7 @@ describe("open", () => {
     w.add();
     await w.drive();
     const i = w.issue();
-    expect(i).toMatchObject({ title: "[sv-1] SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
+    expect(i).toMatchObject({ title: "SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
     expect(i.description).toContain("The export shows yesterday's date.");
     expect(i.description.endsWith("\n\nSource: kittu sv-1 linear SHP-12")).toBe(true); // the neutral tail: one line, no `Linear:` line
     expect(w.job()).toMatchObject({ ref: i.identifier, opener: "vps", state: expect.objectContaining({ issue: i.id, key: i.identifier }) });

@@ -11,7 +11,7 @@ import { PAGE, type Ask, type AskAnswer, type AskQuestion } from "./translate.ts
 /** A setting that is set and is not a template placeholder. */
 const ok = (v: unknown): v is string => typeof v === "string" && v !== "" && !v.startsWith("REPLACE");
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-/** A task id the hub made (`sv-12`): the only value that goes into a title prefix or an idempotency key. */
+/** A task id the hub made (`sv-12`): the only value that goes into an idempotency key. The title carries no task id (the owner's rule: no `[sv-N]` prefix on a runner's issue). */
 export const TASK = /^sv-[0-9]{1,9}$/;
 const TIMEOUT_MS = 15_000;
 export const BREAK_MS = 20_000;
@@ -153,7 +153,7 @@ export class PaperclipClient {
   async open(x: { task: string; project: string; title: string; description: string }): Promise<Issue> {
     if (!TASK.test(x.task) || !UUID.test(x.project)) throw new RunnerError(400, false);
     const j = await this.need("POST", `/companies/${this.c.company}/issues`, {
-      title: `[${x.task}] ${x.title.replace(/\s+/g, " ").trim().slice(0, 200)}`,
+      title: x.title.replace(/\s+/g, " ").trim().slice(0, 200),
       description: x.description.slice(0, 40_000),
       projectId: x.project,
       assigneeAgentId: this.c.assignee,

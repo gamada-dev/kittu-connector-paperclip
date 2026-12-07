@@ -62,11 +62,11 @@ describe("settings and the route target", () => {
 });
 
 describe("open", () => {
-  it("files one issue in the route's project for the coordinator agent, to do, with the job id as its title prefix and idempotency key; the mention links of the text are broken", async () => {
+  it("files one issue in the route's project for the coordinator agent, to do, with the job id as its idempotency key and no task id in its title; the mention links of the text are broken", async () => {
     const { fake, ad, env } = setup();
     const r = await ad.open(env(null, { text: "See [Dev lead](agent://d25276b1) and user://x" }));
     const i = fake.byTask("sv-7")!;
-    expect(i).toMatchObject({ title: "[sv-7] SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
+    expect(i).toMatchObject({ title: "SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
     expect(i.description).toContain("Linear: SHP-12\nSource: kittu sv-7 linear SHP-12");
     expect(i.description).not.toMatch(/agent:\/\/|user:\/\//);
     expect(fake.seen.find((s) => s.method === "POST")?.body).toMatchObject({ idempotencyKey: "kittu:sv-7", status: "todo" });
