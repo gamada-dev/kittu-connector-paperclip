@@ -139,9 +139,9 @@ export class FakePaperclip {
     return i;
   }
 
-  /** The issue of a job (its title starts `[sv-N]`). */
+  /** The issue of a job (filed with the idempotency key `kittu:<task>`). */
   byTask(task: string): FakeIssue | undefined {
-    return [...this.issues.values()].find((i) => i.title.startsWith(`[${task}]`));
+    return this.issues.get(this.keys.get(`${COMPANY}:kittu:${task}`) ?? "");
   }
 
   private comment(i: FakeIssue, c: Partial<FakeComment>): FakeComment {
