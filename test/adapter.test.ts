@@ -731,7 +731,26 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(fake.kittuComments(issue)).toEqual([]);
     expect(a.state.waitSeen).toBe(`${child.id}:`);
     child.status = "blocked";
-    expect((await read({ ...a.state, ask: null })).reports).toEqual([]);
+    expect((await read(a.state)).reports).toEqual([]);
+  });
+
+  it("a child's question answered while the child has no agent comment: it is not asked again as a block; a reply to a child never answers the job's stale question", async () => {
+    const { fake, ad, env, read, issue, child, s: s0 } = await tree();
+    fake.ask(child);
+    child.status = "blocked";
+    advance(WAIT_AFTER_MS);
+    const q = await read(s0);
+    expect(q.state.waitSeen).toBeNull();
+    const a = await ad.say(env(q.state), { key: "linear:k1", sections: [{ source: "linear", text: "1" }] });
+    expect(a.state.waitSeen).toBe(`${child.id}:`);
+    const r = await read(a.state);
+    expect(r.reports).toEqual([]);
+    // the job's own question replied to by a comment (askedOver) and a child waiting on a person: "1" goes to the child, not into the job's question
+    const own = fake.ask(issue);
+    const st = { ...r.state, ask: own.id, asked: own.id, askedOver: own.id, askIssue: null, wait: child.id };
+    await ad.say(env(st), { key: "linear:k2", sections: [{ source: "linear", text: "1" }] });
+    expect(own.status).toBe("pending");
+    expect(fake.kittuComments(child).length).toBe(1);
   });
 
   it("a state from before this change (no askIssue, wait, waitSeen, waitLast, walkedAt) reads as none", async () => {

@@ -185,7 +185,8 @@ export class PaperclipAdapter implements RunnerAdapter {
     const ownAsk = st.ask !== null && st.askIssue === null && st.ask !== st.askedOver;
     let where = onlyReply && st.wait && !ownAsk ? st.wait : st.issue;
     // the interaction to answer: the pending one; else the one last reported, unless a say is known to have answered it (an answer applied whose reply was lost, then a read saw it answered)
-    const target = st.ask ?? (st.asked && st.asked !== st.answered ? st.asked : null);
+    // (a reply going to a child with no question of its own never answers the job's question, one already replied to by a comment)
+    const target = where !== st.issue && st.askIssue === null ? null : (st.ask ?? (st.asked && st.asked !== st.answered ? st.asked : null));
     const reply = target && onlyReply ? labelled.map((x) => x.text.trim()).filter(Boolean).join("\n\n") : "";
     const out = await this.cmd(async (): Promise<"ok" | "gone" | "skip" | "paused" | "answered"> => {
       if (merged) {
