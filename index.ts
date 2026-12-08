@@ -182,7 +182,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     // M's reply to a child that waits on M (its question, or blocked on a person) goes to that child, whose agent it wakes; anything else to the job's issue
     const onlyReply = labelled.every((x) => REPLY_SOURCES.has(x.source));
     // (the job's own pending question comes first, as in read)
-    const ownAsk = st.ask !== null && st.askIssue === null;
+    const ownAsk = st.ask !== null && st.askIssue === null && st.ask !== st.askedOver;
     let where = onlyReply && st.wait && !ownAsk ? st.wait : st.issue;
     // the interaction to answer: the pending one; else the one last reported, unless a say is known to have answered it (an answer applied whose reply was lost, then a read saw it answered)
     const target = st.ask ?? (st.asked && st.asked !== st.answered ? st.asked : null);
@@ -219,8 +219,8 @@ export class PaperclipAdapter implements RunnerAdapter {
     // M's reply reached a child (its question answered, or a comment on it): what M answered is the child's newest agent comment now, so a read never asks it again while the child is still
     // blocked (best-effort)
     const child = out === "answered" ? st.askIssue : where !== st.issue ? where : null;
-    const last = child ? await this.c.latest(child).catch(() => null) : null;
-    const waitSeen = child && last ? `${child}:${last.id}` : st.waitSeen;
+    const last = child ? await this.c.latest(child).then((c) => c?.id ?? "", () => null) : null; // "": no agent comment there (the read's key then ends in ":")
+    const waitSeen = child && last !== null ? `${child}:${last}` : st.waitSeen;
     return { state: { ...st, said, hold: null, halted: null, result: "", lastAt: this.now(), stalledAt: null, parkedAt: null, ask: null, ...asks, waitSeen } };
   }
 

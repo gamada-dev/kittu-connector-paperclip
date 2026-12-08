@@ -719,6 +719,21 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(fake.kittuComments(issue).length).toBe(1);
   });
 
+  it("the job's own question already replied to by a comment does not keep M's reply from a waiting child; a child with no agent comment is not asked again after M's reply", async () => {
+    const { fake, ad, env, read, issue, child, s: s0 } = await tree();
+    child.status = "blocked"; // blocked on a person, no comment
+    advance(WAIT_AFTER_MS);
+    const q = await read(s0);
+    expect(lines(q.reports)).toEqual([expect.stringMatching(/needs you .*\nBlocked on a person in Paperclip\.$/s)]);
+    const st = { ...q.state, ask: "00000000-0000-4000-8000-00000000abcd", asked: "00000000-0000-4000-8000-00000000abcd", askedOver: "00000000-0000-4000-8000-00000000abcd", askIssue: null };
+    const a = await ad.say(env(st), { key: "linear:n1", sections: [{ source: "linear", text: "Go ahead." }] });
+    expect(fake.kittuComments(child).length).toBe(1);
+    expect(fake.kittuComments(issue)).toEqual([]);
+    expect(a.state.waitSeen).toBe(`${child.id}:`);
+    child.status = "blocked";
+    expect((await read({ ...a.state, ask: null })).reports).toEqual([]);
+  });
+
   it("a state from before this change (no askIssue, wait, waitSeen, waitLast, walkedAt) reads as none", async () => {
     const { read, s: s0 } = await tree();
     const old = { ...s0 } as Partial<PaperclipState>;
