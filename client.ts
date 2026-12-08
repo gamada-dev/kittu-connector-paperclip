@@ -1,7 +1,7 @@
 // The Paperclip REST client of the paperclip adapter (Kittu's docs/edge-coordinator-design.md 4.5, phase 4): a job is an issue in the route's Paperclip project of the configured company, assigned to the
 // coordinator agent (PAPERCLIP_ASSIGNEE_AGENT_ID). REST under /api with a board API key as the Bearer token. The calls: issue create (with an idempotency key), issue read, comments after a cursor,
 // the issue tree's cost summary, a comment post (with a client request id), the active pause holds, a tree hold (pause or cancel), a hold read and its release, the status set to cancelled, an
-// issue's question interactions (`ask_user_questions`) and an answer to one, and the company (the token check, and the proof a missing issue is gone). It never deletes, never writes an agent, a project, a secret or a key, and the only status it writes is `cancelled`. The token goes
+// issue's question interactions (`ask_user_questions`) and an answer to one, and the company (the token check, and the proof a missing issue is gone), and an issue's newest agent comment (where a blocked job's child waits on M). It never deletes, never writes an agent, a project, a secret or a key, and the only status it writes is `cancelled`. The token goes
 // only as the Authorization header to PAPERCLIP_URL (https, no redirect followed); it is never logged and never in an error (a RunnerError carries only a status). Untrusted text in is returned as
 // data; the translator (translate.ts) and the hub decide what it means. Runtime-free (fetch only).
 // Paperclip can be unreachable (Paperclip or the network down): then every call waits out its timeout. After a network failure the client fails every call fast for BREAK_MS, so one tick's other jobs do not each wait 15 s (the
@@ -63,6 +63,8 @@ export interface Issue {
   agentBlocked: boolean;
   /** The URLs of its pull request work products (the core view has them). */
   prs: string[];
+  /** The ids of its open blocker issues (the full view only; [] in the core view). */
+  blockers: string[];
 }
 export interface Comment {
   id: string;
@@ -143,9 +145,10 @@ export class PaperclipClient {
     const owner = obj(obj(i.unblockDescriptor).owner);
     const blockers = Array.isArray(i.blockedBy) ? i.blockedBy.map(obj) : [];
     const system = (v: unknown): boolean => typeof v === "object" && v !== null; // Paperclip's own execution blocker or recovery action: the system is on it, not a person
-    const agentBlocked = UUID.test(str(owner.agentId)) || blockers.some((b) => !["done", "cancelled"].includes(str(b.status))) || system(i.executionBlocker) || system(i.activeRecoveryAction);
+    const open = blockers.filter((b) => !["done", "cancelled"].includes(str(b.status)));
+    const agentBlocked = UUID.test(str(owner.agentId)) || open.length > 0 || system(i.executionBlocker) || system(i.activeRecoveryAction);
     const prs = (Array.isArray(i.workProducts) ? i.workProducts.map(obj) : []).filter((w) => str(w.type) === "pull_request" && str(w.url)).map((w) => str(w.url));
-    return { id: uuid(i.id), key, status, url: this.page(key), agentBlocked, prs };
+    return { id: uuid(i.id), key, status, url: this.page(key), agentBlocked, prs, blockers: open.map((b) => str(b.id)).filter((x) => UUID.test(x)) };
   }
 
   /** File the job's issue: the job id is the idempotency key (`kittu:<job>`), so a repeat within Paperclip's retention (7 days) answers the same issue (200, `deduplicated`). Assigning it to the
@@ -174,8 +177,27 @@ export class PaperclipClient {
 
   /** The comments after `after` (a comment id; null: from the first), oldest first, at most PAGE; the server may include `after` itself as the first row (2026.1202.0 does), the caller drops it. */
   async comments(id: string, after: string | null): Promise<Comment[]> {
-    const q = `order=asc&limit=${PAGE}${after ? `&after=${uuid(after)}` : ""}`;
-    const list = await this.need("GET", `/issues/${uuid(id)}/comments?${q}`);
+    return this.commentList(await this.need("GET", `/issues/${uuid(id)}/comments?order=asc&limit=${PAGE}${after ? `&after=${uuid(after)}` : ""}`));
+  }
+
+  /** The issue's newest agent comment among its last few, or null. */
+  async latest(id: string): Promise<Comment | null> {
+    const list = this.commentList(await this.need("GET", `/issues/${uuid(id)}/comments?order=desc&limit=5`));
+    return list.find((c) => c.agent && c.body.trim()) ?? null;
+  }
+
+  /** Whether a comment with this clientRequestId is among the issue's last 20 (a retried say looking for where its first attempt landed). An issue Paperclip no longer shows (any non-retryable
+   * answer) has none; a retryable failure throws, so the say is tried again rather than posted elsewhere. */
+  async said(id: string, clientRequestId: string): Promise<boolean> {
+    try {
+      return this.commentList(await this.need("GET", `/issues/${uuid(id)}/comments?order=desc&limit=20`)).some((c) => c.clientRequestId === clientRequestId);
+    } catch (e) {
+      if (e instanceof RunnerError && !e.retryable) return false;
+      throw e;
+    }
+  }
+
+  private commentList(list: unknown): Comment[] {
     return (Array.isArray(list) ? list : Array.isArray(obj(list).comments) ? (obj(list).comments as unknown[]) : []).map(obj).filter((c) => UUID.test(str(c.id))).map((c) => ({
       id: str(c.id),
       // an agent's comment; a row from before author types has only its agent id; a local-CLI agent posts under a user, its agent derived from its run. A deleted comment's body is not text
