@@ -145,7 +145,7 @@ export class FakePaperclip {
   }
 
   private comment(i: FakeIssue, c: Partial<FakeComment>): FakeComment {
-    this.clock += 1000;
+    this.clock = Math.max(this.clock + 1000, Date.now()); // after the test's faked clock, so a comment's time compares with the adapter's
     const row: FakeComment = { id: id(), issueId: i.id, authorType: "agent", authorAgentId: KITTU_AGENT, authorUserId: null, clientRequestId: null, body: "", createdAt: new Date(this.clock).toISOString(), deletedAt: null, ...c };
     i.comments.push(row);
     return row;
@@ -231,8 +231,11 @@ export class FakePaperclip {
       if (sub.startsWith("/tree-holds") && this.noHolds) return j({ error: "Not found" }, 404);
       if (!i) return j({ error: sub.startsWith("/tree-holds") ? "Root issue not found" : "Issue not found" }, 404);
       let s: RegExpExecArray | null;
-      if (method === "GET" && sub === "")
-        return j(q.get("view") === "core" ? this.view(i) : { ...this.view(i), blockedBy: i.blockedBy, blocks: [], executionBlocker: i.executionBlocker, activeRecoveryAction: i.activeRecoveryAction });
+      if (method === "GET" && sub === "") {
+        // a blocker's status is the blocker issue's own when the fake has it
+        const blockedBy = i.blockedBy.map((b) => { const x = this.issues.get(b.id); return x ? { ...b, identifier: x.identifier, status: x.status } : b; });
+        return j(q.get("view") === "core" ? this.view(i) : { ...this.view(i), blockedBy, blocks: [], executionBlocker: i.executionBlocker, activeRecoveryAction: i.activeRecoveryAction });
+      }
       if (method === "PATCH" && sub === "") {
         if (typeof body?.status === "string") i.status = body.status;
         return j(this.view(i));

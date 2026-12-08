@@ -10,6 +10,11 @@ export const SLOW_AFTER_MS = 3_600_000;
 /** No sign of work on the issue's tree (no agent comment, no run time, no status move) for this long while it should be running: the stalled-runner report (the 2 h stall rule the other runner kind has, D22). Paperclip's agents
  * run only while Paperclip is up and the agent's machine is online, so this is a state the task waits in, not a failure. */
 export const STALL_MS = 2 * 3_600_000;
+/** A job blocked on its own agents, quiet this long (or known to wait on M through a child), has its open blockers walked (at most WALK_MAX issues, breadth first) for a child that waits on M:
+ * an agent's pending question there, or a child blocked on a person. Without it, a child's question never reaches M and the job reads as a stalled runner. */
+export const WAIT_AFTER_MS = 5 * 60_000;
+export const WALK_MAX = 6;
+
 /** The token check with no job read: one cheap call per hour (D21). */
 export const CHECK_MS = 3_600_000;
 /** The issue tree's cost summary (cost and run time, children included) is read every COST_EVERY reads, and on every read that may report a stall or a done. */
@@ -114,6 +119,9 @@ export function statusReports(s: Seen): ReportBody[] {
   if (s.status === "blocked" && !s.agentBlocked) return [{ kind: "state", line: `waiting ${note.slice(0, 4000)}`.trim() }];
   return [{ kind: "state", line: `working ${line}`.trim(), if_active: true }];
 }
+
+/** A child issue (`key`, its page `url`) blocked on M: the question with its newest agent comment. */
+export const waitLine = (key: string, url: string, body: string): string => `waiting ${clean(key)} needs you (${url}):\n${clean(body.trim()).slice(0, 4000)}`.trim();
 
 /** An agent's question to M, raised as a Paperclip thread interaction of kind `ask_user_questions` (not a comment): Paperclip moves the issue to in_review (or blocked) while it waits. */
 export interface AskOption {
