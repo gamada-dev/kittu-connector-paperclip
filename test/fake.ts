@@ -145,7 +145,7 @@ export class FakePaperclip {
   }
 
   private comment(i: FakeIssue, c: Partial<FakeComment>): FakeComment {
-    this.clock = Math.max(this.clock + 1000, Date.now()); // after the test's faked clock, so a comment's time compares with the adapter's
+    this.clock += 1000;
     const row: FakeComment = { id: id(), issueId: i.id, authorType: "agent", authorAgentId: KITTU_AGENT, authorUserId: null, clientRequestId: null, body: "", createdAt: new Date(this.clock).toISOString(), deletedAt: null, ...c };
     i.comments.push(row);
     return row;

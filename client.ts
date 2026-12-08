@@ -71,8 +71,6 @@ export interface Comment {
   agent: boolean;
   clientRequestId: string;
   body: string;
-  /** When it was posted (ms; 0 when unknown). */
-  at: number;
 }
 
 /** A UUID v5 (RFC 9562) of `name` in Kittu's namespace: the comment's clientRequestId for a say key, the same on every attempt. WebCrypto SHA-1. */
@@ -188,9 +186,15 @@ export class PaperclipClient {
     return list.find((c) => c.agent && c.body.trim()) ?? null;
   }
 
-  /** Whether a comment with this clientRequestId is among the issue's last 20 (a retried say looking for where its first attempt landed). */
+  /** Whether a comment with this clientRequestId is among the issue's last 20 (a retried say looking for where its first attempt landed). An issue Paperclip no longer shows (any non-retryable
+   * answer) has none; a retryable failure throws, so the say is tried again rather than posted elsewhere. */
   async said(id: string, clientRequestId: string): Promise<boolean> {
-    return this.commentList(await this.need("GET", `/issues/${uuid(id)}/comments?order=desc&limit=20`)).some((c) => c.clientRequestId === clientRequestId);
+    try {
+      return this.commentList(await this.need("GET", `/issues/${uuid(id)}/comments?order=desc&limit=20`)).some((c) => c.clientRequestId === clientRequestId);
+    } catch (e) {
+      if (e instanceof RunnerError && !e.retryable) return false;
+      throw e;
+    }
   }
 
   private commentList(list: unknown): Comment[] {
@@ -201,7 +205,6 @@ export class PaperclipClient {
       agent: !c.deletedAt && (str(c.authorType) === "agent" || UUID.test(str(c.derivedAuthorAgentId)) || (!str(c.authorType) && UUID.test(str(c.authorAgentId)))),
       clientRequestId: str(c.clientRequestId),
       body: str(c.body),
-      at: Date.parse(str(c.createdAt)) || 0,
     }));
   }
 

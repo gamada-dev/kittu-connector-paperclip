@@ -637,7 +637,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(lines(q.reports)).toEqual([expect.stringMatching(/^waiting SHP-166/)]);
     advance(MIN);
     const a = await ad.say(env(q.state), { key: "linear:a1", sections: [{ source: "linear", text: "1" }] });
-    expect(a.state.repliedAt).toBe(Date.now());
+    expect(a.state.waitSeen).toMatch(new RegExp(`^${child.id}:`)); // the comment M answered
     const r = await read(a.state);
     expect(r.reports).toEqual([]);
     expect(r.state.wait).toBe(child.id);
@@ -680,12 +680,51 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(lines((await read(back.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nThen I need a browser\.$/s)]);
   });
 
-  it("a state from before this change (no askIssue, wait, waitSeen, waitLast, repliedAt, walkedAt) reads as none", async () => {
+  it("M answers the job's own question while a child also waits on a person: the answer stays on the job's issue, and the child's block is reported after", async () => {
+    const { fake, ad, env, read, issue, child, s: s0 } = await tree();
+    const own = fake.ask(issue);
+    child.status = "blocked";
+    fake.agentSays(child, "Which layout?", DEV_LEAD);
+    advance(WAIT_AFTER_MS);
+    const q = await read(s0);
+    expect(lines(q.reports)).toEqual([expect.stringMatching(/^waiting SHP-166/)]);
+    expect(q.state.wait).toBe(child.id);
+    const a = await ad.say(env(q.state), { key: "linear:j1", sections: [{ source: "linear", text: "1" }] });
+    expect(own.status).toBe("answered");
+    expect(fake.kittuComments(child)).toEqual([]);
+    expect(a.state.waitSeen).toBe(q.state.waitSeen);
+    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nWhich layout\?$/s)]);
+  });
+
+  it("two children blocked on a person: after M's reply to the first moves it on, the second's block is reported", async () => {
+    const { fake, ad, env, read, issue, child, s: s0 } = await tree();
+    const second = fake.addIssue({ status: "blocked", assigneeAgentId: DEV_LEAD });
+    issue.blockedBy.push({ id: second.id, identifier: second.identifier, status: "blocked" });
+    fake.agentSays(second, "Second: need a device.", DEV_LEAD);
+    child.status = "blocked";
+    fake.agentSays(child, "First: which layout?", DEV_LEAD);
+    advance(WAIT_AFTER_MS);
+    const q = await read(s0);
+    expect(lines(q.reports)).toEqual([expect.stringMatching(/First: which layout\?$/)]);
+    const a = await ad.say(env(q.state), { key: "linear:t1", sections: [{ source: "linear", text: "The compact one." }] });
+    expect(child.status).toBe("todo"); // reopened by M's comment
+    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nSecond: need a device\.$/s)]);
+  });
+
+  it("a retried reply whose waitLast child Paperclip no longer shows: posted on the job's issue", async () => {
+    const { fake, ad, env, issue, child, s: s0 } = await tree();
+    const st = { ...s0, wait: null, waitLast: child.id };
+    fake.issues.delete(child.id);
+    await ad.say(env(st), { key: "linear:g1", sections: [{ source: "linear", text: "Still there?" }] });
+    expect(fake.kittuComments(issue).length).toBe(1);
+  });
+
+  it("a state from before this change (no askIssue, wait, waitSeen, waitLast, walkedAt) reads as none", async () => {
     const { read, s: s0 } = await tree();
     const old = { ...s0 } as Partial<PaperclipState>;
-    for (const k of ["askIssue", "wait", "waitSeen", "waitLast", "repliedAt", "walkedAt"] as const) delete old[k];
+    for (const k of ["askIssue", "wait", "waitSeen", "waitLast", "walkedAt"] as const) delete old[k];
     const r = await read(old as PaperclipState);
-    expect(r.state).toMatchObject({ askIssue: null, wait: null, waitLast: null, repliedAt: null });
+    expect(r.state).toMatchObject({ askIssue: null, wait: null, waitLast: null, walkedAt: Date.now() });
   });
 
   it("children all at work: no question, and the stall rule still applies; a failed walk is best-effort", async () => {

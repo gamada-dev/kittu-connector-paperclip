@@ -58,12 +58,10 @@ export interface PaperclipState {
   askIssue: string | null;
   /** The child down the job's open blockers that waits on M (its question, or blocked on a person): M's reply goes there. Null: none known. */
   wait: string | null;
-  /** What was reported of a waiting child (`<issue>:<its newest agent comment>`), each once. */
+  /** What M has seen of a waiting child (`<issue>:<its newest agent comment>`): reported, or the comment M replied to; each is reported once. */
   waitSeen: string | null;
   /** The last child that waited on M (kept after it moves on): a retried reply looks there for its first attempt. */
   waitLast: string | null;
-  /** When M's reply last went to a waiting child: a comment of the child's from before it is not asked again. */
-  repliedAt: number | null;
   /** When the job's open blockers were last walked. */
   walkedAt: number | null;
 }
@@ -98,7 +96,7 @@ const stateOf = (j: Envelope): PaperclipState | null => {
     askedOver: typeof s.askedOver === "string" && UUID.test(s.askedOver) ? s.askedOver : null, answered: typeof s.answered === "string" && UUID.test(s.answered) ? s.answered : null,
     askIssue: typeof s.askIssue === "string" && UUID.test(s.askIssue) ? s.askIssue : null, wait: typeof s.wait === "string" && UUID.test(s.wait) ? s.wait : null,
     waitSeen: typeof s.waitSeen === "string" ? s.waitSeen.slice(0, 100) : null, waitLast: typeof s.waitLast === "string" && UUID.test(s.waitLast) ? s.waitLast : null,
-    repliedAt: typeof s.repliedAt === "number" ? s.repliedAt : null, walkedAt: typeof s.walkedAt === "number" ? s.walkedAt : null,
+    walkedAt: typeof s.walkedAt === "number" ? s.walkedAt : null,
   };
 };
 
@@ -162,7 +160,7 @@ export class PaperclipAdapter implements RunnerAdapter {
       const text = j.kind === "question" ? `${QUESTION_FRAME}\n\n${j.text}` : j.text;
       const description = `${neutralise(text)}${j.tail.length ? `\n\n${j.tail.map(neutralise).join("\n")}` : ""}`;
       const i = await this.c.open({ task: j.job, project, title: neutralise(j.title), description });
-      const state: PaperclipState = { issue: i.id, key: i.key, cursor: null, status: i.status, costCents: 0, runtimeMs: 0, reads: 0, lastAt: this.now(), stalledAt: null, parkedAt: null, note: "", result: "", agentBlocked: false, pr: null, prs: [], said: [], hold: null, halted: null, ask: null, asked: null, askedOver: null, answered: null, askIssue: null, wait: null, waitSeen: null, waitLast: null, repliedAt: null, walkedAt: null };
+      const state: PaperclipState = { issue: i.id, key: i.key, cursor: null, status: i.status, costCents: 0, runtimeMs: 0, reads: 0, lastAt: this.now(), stalledAt: null, parkedAt: null, note: "", result: "", agentBlocked: false, pr: null, prs: [], said: [], hold: null, halted: null, ask: null, asked: null, askedOver: null, answered: null, askIssue: null, wait: null, waitSeen: null, waitLast: null, walkedAt: null };
       return { ref: i.key || i.id, url: i.url, state };
     });
   }
@@ -183,7 +181,9 @@ export class PaperclipAdapter implements RunnerAdapter {
     const labelled = s.sections.filter((x) => sayText([x]));
     // M's reply to a child that waits on M (its question, or blocked on a person) goes to that child, whose agent it wakes; anything else to the job's issue
     const onlyReply = labelled.every((x) => REPLY_SOURCES.has(x.source));
-    let where = onlyReply && st.wait ? st.wait : st.issue;
+    // (the job's own pending question comes first, as in read)
+    const ownAsk = st.ask !== null && st.askIssue === null;
+    let where = onlyReply && st.wait && !ownAsk ? st.wait : st.issue;
     // the interaction to answer: the pending one; else the one last reported, unless a say is known to have answered it (an answer applied whose reply was lost, then a read saw it answered)
     const target = st.ask ?? (st.asked && st.asked !== st.answered ? st.asked : null);
     const reply = target && onlyReply ? labelled.map((x) => x.text.trim()).filter(Boolean).join("\n\n") : "";
@@ -216,8 +216,12 @@ export class PaperclipAdapter implements RunnerAdapter {
     if (out === "gone") throw new AdapterError(merged ? "gone" : "http-404", !merged);
     const said = out === "answered" ? st.said : [...st.said.filter((x) => x !== crid), crid].slice(-SAID_MAX);
     const asks = out === "answered" ? { answered: target, askedOver: st.askedOver } : { answered: st.answered, askedOver: st.ask ?? st.askedOver };
-    const toChild = (out === "answered" && st.askIssue !== null) || where !== st.issue;
-    return { state: { ...st, said, hold: null, halted: null, result: "", lastAt: this.now(), stalledAt: null, parkedAt: null, ask: null, ...asks, ...(toChild ? { repliedAt: this.now() } : {}) } };
+    // M's reply reached a child (its question answered, or a comment on it): what M answered is the child's newest agent comment now, so a read never asks it again while the child is still
+    // blocked (best-effort)
+    const child = out === "answered" ? st.askIssue : where !== st.issue ? where : null;
+    const last = child ? await this.c.latest(child).catch(() => null) : null;
+    const waitSeen = child && last ? `${child}:${last.id}` : st.waitSeen;
+    return { state: { ...st, said, hold: null, halted: null, result: "", lastAt: this.now(), stalledAt: null, parkedAt: null, ask: null, ...asks, waitSeen } };
   }
 
   /** Answer the question interaction `ask` with M's reply: true when it is answered (now, or by this say's earlier attempt: the answers Paperclip saved are these), false when the reply should go
@@ -370,15 +374,15 @@ export class PaperclipAdapter implements RunnerAdapter {
         askedOn = askIssue;
       }
     }
-    // a child that waits on M: its question (above), else, blocked on a person, its newest agent comment as the question, once per comment, and never one from before M's last reply to it (a
-    // child still blocked right after M's answer); the job's own pending question comes first. Once the child moves on and the job is still blocked on its agents, the job runs again
+    // a child that waits on M: its question (above), else, blocked on a person, its newest agent comment as the question, once per comment, and never the one M replied to (a child still
+    // blocked right after M's answer: say records it); the job's own pending question comes first. Once the child moves on and the job is still blocked on its agents, the job runs again
     const wait = waiting === undefined ? (issue.status === "blocked" ? st.wait : null) : (waiting?.issue.id ?? null);
     let waitSeen = st.waitSeen;
     if (waiting && !waiting.asks && askIssue === null && !(ask && ask !== st.askedOver)) {
       const c = waiting.comment ?? null;
       const seen = `${waiting.issue.id}:${c?.id ?? ""}`;
       lines = lines.filter((r) => r.kind !== "state");
-      if (seen !== st.waitSeen && !(st.repliedAt !== null && (c === null || c.at <= st.repliedAt))) lines.push({ kind: "state", line: waitLine(waiting.issue.key, waiting.issue.url, c?.body || "Blocked on a person in Paperclip.") });
+      if (seen !== st.waitSeen) lines.push({ kind: "state", line: waitLine(waiting.issue.key, waiting.issue.url, c?.body || "Blocked on a person in Paperclip.") });
       waitSeen = seen;
     } else if (waiting === null && st.wait !== null && issue.status === "blocked" && agentBlocked && !lines.some((r) => r.kind === "state")) lines.push({ kind: "state", line: "working Paperclip is working on the issue again" });
     reports.push(...lines.filter((r) => r.kind !== "gone"));
