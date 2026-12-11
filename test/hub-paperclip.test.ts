@@ -182,6 +182,34 @@ describe("a task's life, driven by the issue's status", () => {
     expect(w.fake.kittuComments(issue)).toHaveLength(1); // our own comment was never read as the agents'
   });
 
+  it("a change job done with no PR is the unproven review gate: the task waits for M; M's reply reopens the issue and the agents' next done ends the task", async () => {
+    const w = world();
+    const { issue } = await w.running();
+    w.fake.agentSays(issue, "Fixed the export date; the change is in my workspace.", DEV_LEAD);
+    issue.status = "done";
+    advance(1000);
+    await w.drive();
+    expect(w.task()).toMatchObject({ phase: "waiting", blocker_reason: "review review" });
+    expect(w.dms.join("\n")).toContain("waits for you at review");
+    expect(w.q("SELECT body FROM feedback WHERE task_id = 'sv-1' AND source = 'kittu'").map((f) => f.body).join("\n")).toContain("no pull request was found");
+    expect(w.q("SELECT 1 FROM attempt WHERE task_id = 'sv-1' AND ended_at IS NULL")).toHaveLength(1); // the attempt is still live: reads go on
+    // M sends it back: the comment reopens the done issue and wakes the agent
+    expect(w.reply("sv-1", "Commit, push and open the PR.", "n1")).toBe("stored");
+    await w.drive();
+    await w.drive();
+    expect(w.fake.kittuComments(issue)).toHaveLength(1);
+    expect(issue.wakes).toBe(1);
+    expect(issue.status).not.toBe("done");
+    expect(w.task().phase).toBe("running");
+    // the agents close it again with the PR: the task is done
+    issue.status = "done";
+    w.fake.agentSays(issue, `Done: ${PR}`, DEV_LEAD);
+    advance(1000);
+    await w.drive();
+    expect(w.task()).toMatchObject({ phase: "done", pr_url: PR });
+    expect(w.q("SELECT 1 FROM attempt WHERE task_id = 'sv-1' AND ended_at IS NULL")).toEqual([]);
+  });
+
   it("blocked with the coordinator's question is a waiting question; blocked on a child issue is not", async () => {
     const w = world();
     const { issue } = await w.running();
