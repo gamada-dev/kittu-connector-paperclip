@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type ReportBody } from "../contract.ts";
 import { paperclipConfig, uuidv5 } from "../client.ts";
 import mod, { PaperclipAdapter, type PaperclipState } from "../index.ts";
-import { askAnswers, COST_EVERY, GONE_CONFIRM_MS, PAGE, POLL_MS, QUESTION_FRAME, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, type AskQuestion } from "../translate.ts";
+import { askAnswers, COST_EVERY, GONE_CONFIRM_MS, NO_PR_LINE, PAGE, POLL_MS, QUESTION_FRAME, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, type AskQuestion } from "../translate.ts";
 import { BOARD_USER, COMPANY, DEV_LEAD, FakePaperclip, fetchOf, type FakeIssue, type FakeQuestion, KITTU_AGENT, PAPERCLIP_TOKEN, PAPERCLIP_URL, PROJECT } from "./fake.ts";
 
 const T0 = 1_800_000_000_000;
@@ -172,8 +172,9 @@ describe("read: the status decides, the agents' comments give the text", () => {
   });
 
   it("done: the newest agent comment is the result, then done (a question's answer the same way); the cost is read with it", async () => {
-    const { fake, opened, read } = setup();
+    const { fake, ad, env, opened } = setup();
     const { issue, state } = await opened({ kind: "question" });
+    const read = async (s: PaperclipState) => ad.read(env(s, { kind: "question" }));
     issue.status = "done";
     issue.costCents = 250;
     fake.agentSays(issue, "We support CSV and PDF.");
@@ -182,9 +183,60 @@ describe("read: the status decides, the agents' comments give the text", () => {
     expect((await read(a.state)).reports).toEqual([]);
     // moved to done with no agent comment ever
     const v = setup();
+    const o = await v.opened({ kind: "question" });
+    o.issue.status = "done";
+    expect(lines((await v.ad.read(v.env(o.state, { kind: "question" }))).reports)).toEqual(["result: Moved to done in Paperclip.", "done"]);
+  });
+
+  it("a change job moved to done with no PR known: once the review gate that says so (M decides), not the result; a later done ends it; a done with the PR is the result", async () => {
+    const { fake, ad, env, opened, read } = setup();
+    const { issue, state } = await opened();
+    fake.agentSays(issue, "Fixed the export date; the change is in my workspace.");
+    issue.status = "done";
+    const a = await read(state);
+    expect(lines(a.reports)).toEqual([`review review Fixed the export date; the change is in my workspace.\n\n${NO_PR_LINE}`]);
+    expect(a.state.unproven).toBe(true);
+    expect((await read(a.state)).reports).toEqual([]);
+    // M sends it back: the say reopens the done issue (recorded as todo); the agents' next done ends the job, PR or not, even when no read saw the reopen
+    const s = await ad.say(env(a.state), { sections: [{ source: "linear", text: "Please commit, push and open the PR." }], key: "kittu-u1" });
+    expect(issue.status).not.toBe("done");
+    expect(s.state).toMatchObject({ unproven: true, status: "todo" });
+    fake.agentSays(issue, "Still no PR: the hook ran out of memory.");
+    issue.status = "done";
+    expect(lines((await read(s.state)).reports)).toEqual(["result: Still no PR: the hook ran out of memory.", "done"]);
+    // a PR found while the gate waits: the result after all
+    const g = setup();
+    const q = await g.opened();
+    q.issue.status = "done";
+    const qa = await g.read(q.state);
+    expect(lines(qa.reports)).toEqual([`review review ${NO_PR_LINE}`]);
+    g.fake.agentSays(q.issue, `Pushed it: https://github.com/${REPO}/pull/12`);
+    expect(lines((await g.read(qa.state)).reports)).toEqual([`pr: https://github.com/${REPO}/pull/12`, `result: Pushed it: https://github.com/${REPO}/pull/12`, "done"]);
+    // a PR known from an earlier read, then done: the result
+    const k = setup();
+    const r = await k.opened();
+    k.fake.agentSays(r.issue, `Opened https://github.com/${REPO}/pull/13`);
+    const ra = await k.read(r.state);
+    k.fake.agentSays(r.issue, "Merged and closed.");
+    r.issue.status = "done";
+    expect(lines((await k.read(ra.state)).reports)).toEqual(["result: Merged and closed.", "done"]);
+    // state from before the gate existed, already done: nothing (a done is reported once, on the move); a non-boolean flag is dropped
+    const d = setup();
+    const e = await d.opened();
+    e.issue.status = "done";
+    expect((await d.read({ ...e.state, status: "done" })).reports).toEqual([]);
+    expect((await d.read({ ...e.state, status: "done", unproven: "yes" as unknown as boolean })).state.unproven).toBeUndefined();
+    // no comment at all: the gate's line alone
+    const v = setup();
     const o = await v.opened();
     o.issue.status = "done";
-    expect(lines((await v.read(o.state)).reports)).toEqual(["result: Moved to done in Paperclip.", "done"]);
+    expect(lines((await v.read(o.state)).reports)).toEqual([`review review ${NO_PR_LINE}`]);
+    // a PR seen in the same read: the result, as before
+    const w = setup();
+    const p = await w.opened();
+    w.fake.agentSays(p.issue, `Done: https://github.com/${REPO}/pull/9`);
+    p.issue.status = "done";
+    expect(lines((await w.read(p.state)).reports)).toEqual([`pr: https://github.com/${REPO}/pull/9`, `result: Done: https://github.com/${REPO}/pull/9`, "done"]);
   });
 
   it("cancelled in Paperclip (by M) is gone, last; Kittu's own cancel is not; backlog reads as working", async () => {
@@ -1171,7 +1223,7 @@ describe("the review against Paperclip's source (routes/issues.js, issue-tree-co
     v.fake.agentSays(o.issue, "CSV and PDF.");
     v.fake.agentSays(o.issue, "Moving this to done.");
     o.issue.status = "done";
-    expect(lines((await v.read(o.state)).reports)).toEqual(["result: CSV and PDF.", "done"]);
+    expect(lines((await v.ad.read(v.env(o.state, { kind: "question" }))).reports)).toEqual(["result: CSV and PDF.", "done"]);
   });
 
   it("9. an issue missing because the board key lost the company is an auth problem, not gone", async () => {
@@ -1186,13 +1238,13 @@ describe("the review against Paperclip's source (routes/issues.js, issue-tree-co
 
   it("nits: https only and no redirects; the cost read never gates done; a say that revives a halted issue clears halted", async () => {
     expect(paperclipConfig({ ...ENV, PAPERCLIP_URL: "http://paperclip.test:3447" })).toBeNull();
-    const { fake, ad, env, opened, read } = setup();
-    const { issue, state } = await opened();
+    const { fake, ad, env, opened } = setup();
+    const { issue, state } = await opened({ kind: "question" });
     expect([...fake.redirects]).toEqual(["error"]);
     issue.status = "done";
     fake.agentSays(issue, "All done: the export uses the local date now, with tests.");
     fake.failOnce.push({ match: /cost-summary$/, status: 500 });
-    expect(lines((await read(state)).reports)).toEqual(["result: All done: the export uses the local date now, with tests.", "done"]);
+    expect(lines((await ad.read(env(state, { kind: "question" }))).reports)).toEqual(["result: All done: the export uses the local date now, with tests.", "done"]);
     const v = setup();
     const o = await v.opened();
     const h = await v.ad.halt(v.env(o.state), "cancel");

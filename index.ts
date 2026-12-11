@@ -64,6 +64,8 @@ export interface PaperclipState {
   waitLast: string | null;
   /** When the job's open blockers were last walked. */
   walkedAt: number | null;
+  /** The unproven gate was reported (a change job's done with no PR known): a later done ends the job as usual. */
+  unproven?: boolean;
 }
 
 /** A child down a job's open blockers that waits on M: its question interactions when one is pending, else its newest agent comment. */
@@ -96,7 +98,7 @@ const stateOf = (j: Envelope): PaperclipState | null => {
     askedOver: typeof s.askedOver === "string" && UUID.test(s.askedOver) ? s.askedOver : null, answered: typeof s.answered === "string" && UUID.test(s.answered) ? s.answered : null,
     askIssue: typeof s.askIssue === "string" && UUID.test(s.askIssue) ? s.askIssue : null, wait: typeof s.wait === "string" && UUID.test(s.wait) ? s.wait : null,
     waitSeen: typeof s.waitSeen === "string" ? s.waitSeen.slice(0, 100) : null, waitLast: typeof s.waitLast === "string" && UUID.test(s.waitLast) ? s.waitLast : null,
-    walkedAt: typeof s.walkedAt === "number" ? s.walkedAt : null,
+    walkedAt: typeof s.walkedAt === "number" ? s.walkedAt : null, ...(s.unproven === true ? { unproven: true } : {}),
   };
 };
 
@@ -222,7 +224,9 @@ export class PaperclipAdapter implements RunnerAdapter {
     const child = out === "answered" ? st.askIssue : where !== st.issue ? where : null;
     const last = child ? await this.c.latest(child).then((c) => c?.id ?? "", () => null) : null; // "": no agent comment there (the read's key then ends in ":")
     const waitSeen = child && last !== null ? `${child}:${last}` : st.waitSeen;
-    return { state: { ...st, said, hold: null, halted: null, result: "", lastAt: this.now(), stalledAt: null, parkedAt: null, ask: null, ...asks, waitSeen } };
+    // a comment on the job's own done issue reopens it (Paperclip's follow-up round): recorded as todo, so the agents' next done is a move even when no read sees the reopen
+    const status = out === "ok" && where === st.issue && st.status === "done" ? "todo" : st.status;
+    return { state: { ...st, status, said, hold: null, halted: null, result: "", lastAt: this.now(), stalledAt: null, parkedAt: null, ask: null, ...asks, waitSeen } };
   }
 
   /** Answer the question interaction `ask` with M's reply: true when it is answered (now, or by this say's earlier attempt: the answers Paperclip saved are these), false when the reply should go
@@ -360,7 +364,13 @@ export class PaperclipAdapter implements RunnerAdapter {
     for (const url of newPrs) reports.push({ kind: "pr", url });
     const was = st.status;
     const ownCancel = st.halted === "cancel" || was === "cancelled";
-    let lines = statusReports({ status: issue.status, was, fresh: agentComments.map((c) => c.body), note: agentComments.length ? newest : st.note, result: result || note, agentBlocked, ownCancel });
+    // a change job moved to done with no PR known, for the first time: the unproven gate (M decides), not the result
+    // (not while comments are left unread: the PR may be in them)
+    const unproven = j.kind === "change" && issue.status === "done" && was !== null && was !== "done" && !ownCancel && !more && st.unproven !== true && st.prs.length === 0 && newPrs.length === 0;
+    const seen = { status: issue.status, was, fresh: agentComments.map((c) => c.body), note: agentComments.length ? newest : st.note, result: result || note, agentBlocked, ownCancel, unproven };
+    // a PR found while the unproven gate waits on a done issue: the result after all (the job ends)
+    const proven = st.unproven === true && issue.status === "done" && was === "done" && newPrs.length > 0;
+    let lines = statusReports(proven ? { ...seen, was: "in_review" } : seen);
     // a pending question interaction is the question (`waiting`, its text, once per interaction) in place of the status's gate; one known pending (its read failed) keeps the gate out too, unless
     // M already replied to it by a comment (it stays pending in Paperclip: a later gate is reported)
     const pending = asks ? [...asks].reverse().find((a) => a.status === "pending" && a.questions.length > 0) : undefined;
@@ -416,7 +426,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     const state: PaperclipState = {
       ...st, cursor, status: ownCancel && issue.status === "cancelled" ? "cancelled" : issue.status, costCents, runtimeMs: Math.max(cost?.runtimeMs ?? 0, st.runtimeMs), reads: cost ? 0 : st.reads + 1,
       lastAt: clock, stalledAt, parkedAt, note, result, agentBlocked, pr: newPrs.length ? newPrs[newPrs.length - 1] : st.pr, prs: [...st.prs, ...newPrs].slice(-PRS_MAX),
-      ask, asked, askIssue: asked === null ? null : askedOn, wait, waitSeen, waitLast: wait ?? st.waitLast, walkedAt,
+      ask, asked, askIssue: asked === null ? null : askedOn, wait, waitSeen, waitLast: wait ?? st.waitLast, walkedAt, ...(unproven || st.unproven === true ? { unproven: true } : {}),
     };
     delete state.missingAt;
     const nextMs = more ? 1000 : parkedAt !== null && now - parkedAt > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS;

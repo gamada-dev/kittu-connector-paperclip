@@ -96,14 +96,19 @@ export interface Seen {
   agentBlocked: boolean;
   /** Kittu cancelled the issue itself (halt): its `cancelled` is not M's. */
   ownCancel: boolean;
+  /** A change job's move to done with no PR known and no earlier unproven gate: the review gate with NO_PR_LINE, not the result (an agent can claim completion with the work uncommitted). */
+  unproven?: boolean;
 }
+
+/** The unproven gate's last paragraph: Paperclip moved a change job to done, yet no pull request was seen. */
+export const NO_PR_LINE = "Paperclip moved this to done, but no pull request was found. Reply with what the agents should do: the issue reopens, and the job ends when they close it again.";
 
 /** The state reports of one read, from the issue's status (the agents' instructions are not Kittu's, so no comment template is read):
  * - todo, in_progress, backlog, or blocked on other agents or on Paperclip itself: `working` with the newest comment's first line, when the status moved there or an agent spoke (`if_active`: only
  *   while the task is starting or running);
  * - in_review: the review gate with the result text, when the status moved there or an agent spoke while it is there;
  * - blocked on a person: a question (`waiting`) with the newest comment, likewise;
- * - done: the result text, then `done`, once on the move;
+ * - done: the result text, then `done`, once on the move; a change job's first done with no PR known (`unproven`) is the review gate with NO_PR_LINE instead, so the job stays open for M;
  * - cancelled, not by Kittu: `gone`, once on the move (the hub cancels the task).
  * The gate and the question apply whatever the task's phase (as the other runner kind's template lines do): one reached while the task waits at an earlier gate, or is blocked, is not dropped. */
 export function statusReports(s: Seen): ReportBody[] {
@@ -112,6 +117,7 @@ export function statusReports(s: Seen): ReportBody[] {
   const note = clean(s.note.trim());
   const result = clean((s.result ?? s.note).trim());
   const line = clean(firstLine(s.note)).slice(0, 300);
+  if (s.status === "done" && moved && s.unproven) return [{ kind: "state", line: `review review ${[result.slice(0, 3800), NO_PR_LINE].filter(Boolean).join("\n\n")}` }];
   if (s.status === "done") return moved ? [{ kind: "result", text: result.slice(0, 20_000) || "Moved to done in Paperclip." }, { kind: "state", line: "done" }] : [];
   if (s.status === "cancelled") return moved && !s.ownCancel ? [{ kind: "gone" }] : [];
   if (!moved && !spoke) return [];

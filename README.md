@@ -8,7 +8,7 @@ A connector plugin for Kittu: it runs Kittu jobs on Paperclip. Each job becomes 
 | `in_review` | a review gate: the task waits for its owner |
 | `blocked` on a person, or a pending `ask_user_questions` interaction | a question |
 | `blocked` on its own agents, and a child down its open blockers waits on a person (its pending question, or blocked on a person) | that child's question, with its link; checked once the issue is quiet for 5 minutes |
-| `done` | the result (the agents' last comment; the pull request link from the issue or a comment) |
+| `done` | the result (the agents' last comment; the pull request link from the issue or a comment). A code-change job's first `done` with no pull request known is a review gate instead, saying no PR was found: M's reply reopens the issue for the agents, and their next `done` (or a PR found meanwhile) ends the job |
 | `cancelled` by a person | gone: the task is cancelled |
 
 A reply from Linear, Slack or GitHub arrives as one labelled comment ("Reply from Linear (via Kittu):") that wakes the assignee; an answer to a pending question goes to the interaction. While a child waits on its owner, the reply goes to that child (its question, or a comment that wakes its agent); a review, checks or merge notice still goes to the job's issue. A cancel is a tree hold `cancel`; over the cost cap, a tree hold `pause` that the next reply releases. When Paperclip or an agent's machine is unreachable for 2 hours (no work anywhere in the issue's tree, and no child waiting on its owner), the task is blocked with a stall line and goes on by itself when the agents are back. Nothing logs a token, a comment or an issue body.
