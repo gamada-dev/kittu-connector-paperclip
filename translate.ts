@@ -110,7 +110,7 @@ export const NO_PR_LINE = "Paperclip moved this to done, but no pull request was
  *   while the task is starting or running);
  * - in_review: the review gate with the result text, when the status moved there or an agent spoke while it is there;
  * - blocked on a person: a question (`waiting`) with the newest comment, likewise;
- * - done: the result text, then `done`, once on the move; a change job's first done with no PR known (`unproven`) is the review gate with NO_PR_LINE instead, so the job stays open for M;
+ * - done: the result text, then `done`, once on the move; a change job's first done with no PR known (`unproven`) is the review gate with NO_PR_LINE instead, so the job stays open for M; a PR found while that gate waits (`proven`) is the result and done then;
  * - cancelled, not by Kittu: `gone`, once on the move (the hub cancels the task).
  * The gate and the question apply whatever the task's phase (as the other runner kind's template lines do): one reached while the task waits at an earlier gate, or is blocked, is not dropped. */
 export function statusReports(s: Seen): ReportBody[] {
