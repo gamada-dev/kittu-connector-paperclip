@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Envelope, type ReportBody } from "../contract.ts";
 import { paperclipConfig, uuidv5 } from "../client.ts";
 import mod, { PaperclipAdapter, type PaperclipState } from "../index.ts";
-import { askAnswers, COST_EVERY, GONE_CONFIRM_MS, NO_PR_LINE, PAGE, POLL_MS, QUESTION_FRAME, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, type AskQuestion } from "../translate.ts";
+import { askAnswers, COST_EVERY, GONE_CONFIRM_MS, NO_PR_LINE, PAGE, PAGES, POLL_MS, QUESTION_FRAME, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, type AskQuestion } from "../translate.ts";
 import { BOARD_USER, COMPANY, DEV_LEAD, FakePaperclip, fetchOf, type FakeIssue, type FakeQuestion, KITTU_AGENT, PAPERCLIP_TOKEN, PAPERCLIP_URL, PROJECT } from "./fake.ts";
 
 const T0 = 1_800_000_000_000;
@@ -220,6 +220,16 @@ describe("read: the status decides, the agents' comments give the text", () => {
     k.fake.agentSays(r.issue, "Merged and closed.");
     r.issue.status = "done";
     expect(lines((await k.read(ra.state)).reports)).toEqual(["result: Merged and closed.", "done"]);
+    // over PAGE * PAGES unread comments with the PR on the last page: the gate on the first read, then the PR, the result and done on the next
+    const m = setup();
+    const n = await m.opened();
+    for (let i = 0; i < PAGE * PAGES + 5; i++) m.fake.agentSays(n.issue, `step ${i}`);
+    m.fake.agentSays(n.issue, `Done: https://github.com/${REPO}/pull/14`);
+    n.issue.status = "done";
+    const na = await m.read(n.state);
+    expect(lines(na.reports).filter((l) => l.startsWith("review") || l.startsWith("result") || l === "done")).toEqual([expect.stringMatching(/^review review /)]);
+    expect(na.nextMs).toBe(1000);
+    expect(lines((await m.read(na.state)).reports)).toEqual([`pr: https://github.com/${REPO}/pull/14`, `result: Done: https://github.com/${REPO}/pull/14`, "done"]);
     // state from before the gate existed, already done: nothing (a done is reported once, on the move); a non-boolean flag is dropped
     const d = setup();
     const e = await d.opened();

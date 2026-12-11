@@ -98,6 +98,8 @@ export interface Seen {
   ownCancel: boolean;
   /** A change job's move to done with no PR known and no earlier unproven gate: the review gate with NO_PR_LINE, not the result (an agent can claim completion with the work uncommitted). */
   unproven?: boolean;
+  /** A PR found while the unproven gate waits on the done issue: the result and done now, as on a move. */
+  proven?: boolean;
 }
 
 /** The unproven gate's last paragraph: Paperclip moved a change job to done, yet no pull request was seen. */
@@ -112,7 +114,7 @@ export const NO_PR_LINE = "Paperclip moved this to done, but no pull request was
  * - cancelled, not by Kittu: `gone`, once on the move (the hub cancels the task).
  * The gate and the question apply whatever the task's phase (as the other runner kind's template lines do): one reached while the task waits at an earlier gate, or is blocked, is not dropped. */
 export function statusReports(s: Seen): ReportBody[] {
-  const moved = s.was !== null && s.status !== s.was;
+  const moved = (s.was !== null && s.status !== s.was) || s.proven === true;
   const spoke = s.fresh.length > 0;
   const note = clean(s.note.trim());
   const result = clean((s.result ?? s.note).trim());

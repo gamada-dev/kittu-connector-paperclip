@@ -365,12 +365,12 @@ export class PaperclipAdapter implements RunnerAdapter {
     const was = st.status;
     const ownCancel = st.halted === "cancel" || was === "cancelled";
     // a change job moved to done with no PR known, for the first time: the unproven gate (M decides), not the result
-    // (not while comments are left unread: the PR may be in them)
-    const unproven = j.kind === "change" && issue.status === "done" && was !== null && was !== "done" && !ownCancel && !more && st.unproven !== true && st.prs.length === 0 && newPrs.length === 0;
+    // (with comments left unread the PR may be in them: the next page, read at once, then ends the job by `proven`)
+    const unproven = j.kind === "change" && issue.status === "done" && was !== null && was !== "done" && !ownCancel && st.unproven !== true && st.prs.length === 0 && newPrs.length === 0;
     const seen = { status: issue.status, was, fresh: agentComments.map((c) => c.body), note: agentComments.length ? newest : st.note, result: result || note, agentBlocked, ownCancel, unproven };
     // a PR found while the unproven gate waits on a done issue: the result after all (the job ends)
     const proven = st.unproven === true && issue.status === "done" && was === "done" && newPrs.length > 0;
-    let lines = statusReports(proven ? { ...seen, was: "in_review" } : seen);
+    let lines = statusReports({ ...seen, proven });
     // a pending question interaction is the question (`waiting`, its text, once per interaction) in place of the status's gate; one known pending (its read failed) keeps the gate out too, unless
     // M already replied to it by a comment (it stays pending in Paperclip: a later gate is reported)
     const pending = asks ? [...asks].reverse().find((a) => a.status === "pending" && a.questions.length > 0) : undefined;
