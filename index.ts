@@ -41,10 +41,10 @@ export interface PaperclipState {
   prs: string[];
   /** The clientRequestIds of the last says (Kittu's own comments, never read as an agent's). */
   said: string[];
-  /** The pause hold made over the cost cap, released by the next say. */
+  /** The pause hold made over the cost cap or by a Stop in Kittu (a pause), released by the next say that is not a merge notice. */
   hold: string | null;
-  /** Kittu halted the issue: `cancel` (its cancelled is Kittu's, not M's) or `over-cap` (paused). */
-  halted: "cancel" | "over-cap" | null;
+  /** Kittu halted the issue: `cancel` (its cancelled is Kittu's, not M's), `over-cap` or `pause` (a Stop paused the task; both a pause hold). */
+  halted: "cancel" | "over-cap" | "pause" | null;
   /** The pending question interaction M's next reply answers (set by a read that finds it pending, cleared by a say or by a read that finds it no longer pending). */
   ask: string | null;
   /** The question interaction last reported (each is reported once). */
@@ -93,7 +93,7 @@ const stateOf = (j: Envelope): PaperclipState | null => {
     parkedAt: typeof s.parkedAt === "number" ? s.parkedAt : null, ...(typeof s.missingAt === "number" ? { missingAt: s.missingAt } : {}), note: typeof s.note === "string" ? s.note.slice(0, NOTE_MAX) : "",
     result: typeof s.result === "string" ? s.result.slice(0, NOTE_MAX) : "", agentBlocked: s.agentBlocked === true,
     pr: typeof s.pr === "string" ? s.pr : null, prs: [...new Set([...(Array.isArray(s.prs) ? s.prs.map(String) : []), ...(typeof s.pr === "string" ? [s.pr] : [])])].slice(-PRS_MAX), said: Array.isArray(s.said) ? s.said.map(String).slice(-SAID_MAX) : [], hold: typeof s.hold === "string" ? s.hold : null,
-    halted: s.halted === "cancel" || s.halted === "over-cap" ? s.halted : null,
+    halted: s.halted === "cancel" || s.halted === "over-cap" || s.halted === "pause" ? s.halted : null,
     ask: typeof s.ask === "string" && UUID.test(s.ask) ? s.ask : null, asked: typeof s.asked === "string" && UUID.test(s.asked) ? s.asked : null,
     askedOver: typeof s.askedOver === "string" && UUID.test(s.askedOver) ? s.askedOver : null, answered: typeof s.answered === "string" && UUID.test(s.answered) ? s.answered : null,
     askIssue: typeof s.askIssue === "string" && UUID.test(s.askIssue) ? s.askIssue : null, wait: typeof s.wait === "string" && UUID.test(s.wait) ? s.wait : null,
@@ -167,10 +167,10 @@ export class PaperclipAdapter implements RunnerAdapter {
     });
   }
 
-  /** One comment with the say's sections; its clientRequestId is the say key's UUID v5, so a repeat answers the first comment. Kittu's pause hold (over the cost cap) is released first: Paperclip
+  /** One comment with the say's sections; its clientRequestId is the say key's UUID v5, so a repeat answers the first comment. Kittu's pause hold (over the cost cap, or a pause) is released first: Paperclip
    * refuses a board comment on a paused tree; a pause it still names is released too when it is Kittu's (a retried stop), never when M made it (`paused`). `resume` only on a status Paperclip takes
    * it on (a person's comment wakes the assignee anyway, and reopens a done or blocked issue for a follow-up round). A merge notice is not posted to a done or cancelled issue: it would reopen it and
-   * wake the agent for nothing. A say ends Kittu's halt (the issue runs again). While a question interaction waits (`ask`), M's reply (a say of reply sections only: REPLY_SOURCES) answers it instead
+   * wake the agent for nothing; nor while Kittu's halt holds (a paused task stays paused until M's reply: the notice would release the hold). Any other say ends Kittu's halt (the issue runs again). While a question interaction waits (`ask`), M's reply (a say of reply sections only: REPLY_SOURCES) answers it instead
    * (`respond`: an option by its number, id or label, else the written answer); one Paperclip no longer takes (answered elsewhere, superseded, the issue closed) or a reply that fits none of its
    * answers goes as the comment. A retried say finds its own answer saved and posts nothing more. */
   async say(j: Envelope, s: Say): Promise<{ state: PaperclipState }> {
@@ -179,6 +179,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     const text = sayText(s.sections);
     if (!text) throw new AdapterError("empty-say", false);
     const merged = s.sections.some((x) => x.source === "merged");
+    if (merged && st.halted) return { state: st }; // before any release: neither the hold nor a pause Paperclip names on refusing the comment is let go
     const crid = await uuidv5(`kittu:${j.job}:${s.key}`);
     const labelled = s.sections.filter((x) => sayText([x]));
     // M's reply to a child that waits on M (its question, or blocked on a person) goes to that child, whose agent it wakes; anything else to the job's issue
@@ -240,15 +241,15 @@ export class PaperclipAdapter implements RunnerAdapter {
     return (await this.c.respond(issue, a.id, answers, summary)) === "ok";
   }
 
-  /** Cancel: a tree hold `cancel` (the issue's runs and its children's stop, their statuses go cancelled), or the status set to cancelled when Paperclip refuses the hold. Over the cost cap: a tree
-   * hold `pause` (the next say releases it), or cancelled when refused. The status Kittu writes is recorded, so it never reads as M's cancel. */
-  async halt(j: Envelope, why: "cancel" | "over-cap"): Promise<{ state: PaperclipState | null }> {
+  /** Cancel: a tree hold `cancel` (the issue's runs and its children's stop, their statuses go cancelled), or the status set to cancelled when Paperclip refuses the hold. Over the cost cap, or a
+   * pause (a Stop in Kittu): a tree hold `pause` (the next say releases it), or cancelled when refused. The status Kittu writes is recorded, so it never reads as M's cancel. */
+  async halt(j: Envelope, why: "cancel" | "over-cap" | "pause"): Promise<{ state: PaperclipState | null }> {
     const st = stateOf(j);
     if (!st) return { state: null };
-    const reason = why === "cancel" ? "Cancelled from Kittu" : "Kittu: over the cost cap";
+    const reason = why === "cancel" ? "Cancelled from Kittu" : why === "pause" ? "Paused from Kittu (Stop in Linear)" : "Kittu: over the cost cap";
     const hold = await this.cmd(async () => {
-      // a stop sent again (its answer lost) finds the pause it made: no second hold (Paperclip keeps every hold it is asked for)
-      if (why === "over-cap") {
+      // a stop sent again (its answer lost) finds the pause it made, or one made before: no second hold (Paperclip keeps every hold it is asked for)
+      if (why !== "cancel") {
         const held = await this.c.pauses(st.issue);
         if (held.length) return { id: held[0], cancelled: false };
       }
@@ -262,7 +263,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     });
     const parkedAt = st.parkedAt ?? this.now();
     if (hold.cancelled) return { state: { ...st, status: "cancelled", halted: "cancel", hold: null, parkedAt } };
-    return { state: { ...st, halted: "over-cap", hold: hold.id || null, parkedAt } };
+    return { state: { ...st, halted: why === "pause" ? "pause" : "over-cap", hold: hold.id || null, parkedAt } };
   }
 
   /** One read of the issue: its status, the comments after the cursor, now and then the tree's cost and run time; the reports of statusReports, the PR link, the usage, the stall rule. */

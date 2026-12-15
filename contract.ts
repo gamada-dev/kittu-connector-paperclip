@@ -40,7 +40,7 @@ export interface Say {
   key: string;
 }
 
-export type Cmd = { id: number; verb: "say"; body: Say; job: Envelope } | { id: number; verb: "stop"; body: { why: "cancel" | "over-cap" | null }; job: Envelope };
+export type Cmd = { id: number; verb: "say"; body: Say; job: Envelope } | { id: number; verb: "stop"; body: { why: "cancel" | "over-cap" | "pause" | null }; job: Envelope };
 
 /** The bodies of the reports an adapter's read makes (4.5). `opened` and `ack` are the core's. */
 export type ReportBody =
@@ -77,7 +77,7 @@ export interface RunnerAdapter {
   kind: string;
   open(job: Envelope): Promise<{ ref: string; url?: string; state: unknown }>;
   say(job: Envelope, cmd: Say): Promise<{ state: unknown }>;
-  halt(job: Envelope, why: "cancel" | "over-cap"): Promise<{ state: unknown }>;
+  halt(job: Envelope, why: "cancel" | "over-cap" | "pause"): Promise<{ state: unknown }>;
   read(job: Envelope): Promise<{ reports: ReportBody[]; state: unknown; nextMs: number }>;
   health(): Promise<Health>;
 }
