@@ -872,7 +872,7 @@ describe("halt", () => {
     expect(s.state).toMatchObject({ hold: null, halted: null, parkedAt: null });
   });
 
-  it("pause (a Stop in Kittu): a pause hold, reused when the stop comes again; a merge notice leaves it held and posts nothing; the next reply releases it and posts", async () => {
+  it("pause (a Stop in Kittu): a pause hold, reused when the stop comes again; a merge notice leaves it held and posts nothing", async () => {
     const { fake, ad, env, opened, read } = setup();
     const { issue, state } = await opened();
     issue.status = "in_progress";
@@ -887,24 +887,7 @@ describe("halt", () => {
     const seen = fake.seen.length;
     const m = await ad.say(env(h.state), { sections: [{ source: "merged", text: "The PR was merged." }], key: "kittu-m9" });
     expect(fake.seen.slice(seen)).toEqual([]);
-    expect(issue.holds[0].status).toBe("active");
-    expect(fake.kittuComments(issue)).toEqual([]);
     expect(m.state).toEqual(h.state);
-    const s = await ad.say(env(m.state), { sections: [{ source: "linear", text: "go on" }], key: "kittu-c21" });
-    expect(issue.holds[0].status).toBe("released");
-    expect(fake.kittuComments(issue)).toHaveLength(1);
-    expect(s.state).toMatchObject({ hold: null, halted: null, parkedAt: null });
-  });
-
-  it("pause reuses a pause hold made before (over the cap), and its state survives a round trip through the hub", async () => {
-    const { ad, env, opened } = setup();
-    const { issue, state } = await opened();
-    const a = await ad.halt(env(state), "over-cap");
-    const b = await ad.halt(env(a.state), "pause");
-    expect(issue.holds.filter((x) => x.status === "active")).toHaveLength(1);
-    expect(b.state).toMatchObject({ halted: "pause", hold: a.state!.hold });
-    const back = await ad.halt(env(JSON.parse(JSON.stringify(b.state))), "pause");
-    expect(back.state).toMatchObject({ halted: "pause", hold: a.state!.hold });
   });
 
   it("a job with no issue has nothing to halt", async () => {

@@ -179,7 +179,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     const text = sayText(s.sections);
     if (!text) throw new AdapterError("empty-say", false);
     const merged = s.sections.some((x) => x.source === "merged");
-    if (merged && st.halted) return { state: st }; // before any release: neither the hold nor a pause Paperclip names on refusing the comment is let go
+    if (merged && st.halted) return { state: st };
     const crid = await uuidv5(`kittu:${j.job}:${s.key}`);
     const labelled = s.sections.filter((x) => sayText([x]));
     // M's reply to a child that waits on M (its question, or blocked on a person) goes to that child, whose agent it wakes; anything else to the job's issue
@@ -263,7 +263,7 @@ export class PaperclipAdapter implements RunnerAdapter {
     });
     const parkedAt = st.parkedAt ?? this.now();
     if (hold.cancelled) return { state: { ...st, status: "cancelled", halted: "cancel", hold: null, parkedAt } };
-    return { state: { ...st, halted: why === "pause" ? "pause" : "over-cap", hold: hold.id || null, parkedAt } };
+    return { state: { ...st, halted: why, hold: hold.id || null, parkedAt } };
   }
 
   /** One read of the issue: its status, the comments after the cursor, now and then the tree's cost and run time; the reports of statusReports, the PR link, the usage, the stall rule. */
