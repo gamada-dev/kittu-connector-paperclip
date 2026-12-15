@@ -872,6 +872,24 @@ describe("halt", () => {
     expect(s.state).toMatchObject({ hold: null, halted: null, parkedAt: null });
   });
 
+  it("pause (a Stop in Kittu): a pause hold, reused when the stop comes again; a merge notice leaves it held and posts nothing", async () => {
+    const { fake, ad, env, opened, read } = setup();
+    const { issue, state } = await opened();
+    issue.status = "in_progress";
+    const s0 = (await read(state)).state;
+    const h = await ad.halt(env(s0), "pause");
+    expect(issue.holds).toEqual([{ id: expect.any(String), mode: "pause", status: "active", reason: "Paused from Kittu (Stop in Linear)" }]);
+    expect(h.state).toMatchObject({ halted: "pause", hold: issue.holds[0].id, status: "in_progress", parkedAt: T0 });
+    const again = await ad.halt(env(s0), "pause"); // the first answer was lost: the hub sent the stop again with the old state
+    expect(issue.holds).toHaveLength(1);
+    expect(again.state!.hold).toBe(h.state!.hold);
+    // a merge notice while paused: Paperclip would refuse the comment (409, the hold named) and the say's retry would release the hold; it is skipped before either
+    const seen = fake.seen.length;
+    const m = await ad.say(env(h.state), { sections: [{ source: "merged", text: "The PR was merged." }], key: "kittu-m9" });
+    expect(fake.seen.slice(seen)).toEqual([]);
+    expect(m.state).toEqual(h.state);
+  });
+
   it("a job with no issue has nothing to halt", async () => {
     const { ad, env } = setup();
     expect(await ad.halt(env(null), "cancel")).toEqual({ state: null });

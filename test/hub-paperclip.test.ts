@@ -1,6 +1,6 @@
 // The runner contract with the Paperclip adapter (Kittu's docs/edge-coordinator-design.md 4.5, phase 4): the hub in-process on node:sqlite (world.ts), a connector (src/core.ts) loading this adapter
 // and reaching the hub through handle(), and a fake Paperclip server. A task's whole life through the contract: the open and its idempotency, the status-driven states, the PR link, a reply's say, a question interaction answered,
-// done, a cancel either side, a deleted issue, the cost cap and its retry, the stalled runner, a connector without the token. The clock is faked (Date only).
+// done, a cancel either side, a deleted issue, the cost cap and its retry, a pause (a Stop in Kittu) and its continue, the stalled runner, a connector without the token. The clock is faked (Date only).
 // A host suite (world.ts): Kittu's connector suite runs it with this repo installed at connector/plugins/paperclip/; this repo's own vitest and tsc leave it out.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { flush, makeHub, rows, seedConfig } from "../../../../hub/test/fakes";
@@ -68,7 +68,7 @@ function world(o: { configured?: boolean } = {}) {
   const retry = async (id: string, text: string, ref: string) => {
     hub.sv.addFeedback(task(id) as never, "slack", ref, text, Date.now());
     const fx: (() => Promise<void>)[] = [];
-    const r = hub.sv.retryOverCap(id, text, lim.costCap, Date.now(), fx);
+    const r = hub.sv.continueHeld(id, text, lim.costCap, Date.now(), fx);
     hub.sv.effects(fx);
     await kick();
     return r;
@@ -306,6 +306,30 @@ describe("the cost cap", () => {
     expect(issue.holds).toEqual([expect.objectContaining({ mode: "pause", status: "active" })]);
     expect(w.fake.kittuComments(issue)).toEqual([]);
     w.lim.costCap = 20;
+    expect(await w.retry(id, "go on", "n1")).toBe("queued");
+    await w.drive();
+    await w.drive();
+    expect(issue.holds[0].status).toBe("released");
+    const said = w.fake.kittuComments(issue).map((c) => c.body);
+    expect(said).toHaveLength(1);
+    expect(said[0]).toContain("go on");
+    expect(["starting", "running"]).toContain(w.task().phase);
+  });
+});
+
+describe("a pause (a Stop in the session)", () => {
+  it("a pause hold and no comment; a merge notice leaves it held; the reply that continues the task releases it and is the one comment", async () => {
+    const w = world();
+    const { id, issue } = await w.running();
+    expect(w.hub.store.transactionSync(() => w.hub.sv.pause(id, Date.now()))).toEqual({ ok: true }); // what ingest does with a stop on a code task
+    await w.drive();
+    expect(w.task()).toMatchObject({ phase: "blocked", blocker_reason: "stopped" });
+    expect(issue.holds).toEqual([expect.objectContaining({ mode: "pause", status: "active", reason: "Paused from Kittu (Stop in Linear)" })]);
+    expect(w.job().state).toMatchObject({ halted: "pause", hold: issue.holds[0].id });
+    w.hub.store.transactionSync(() => w.hub.sv.queueMerged(id, 42, "The PR was merged.", Date.now())); // a merge notice to the paused task: Paperclip would refuse its comment
+    await w.drive();
+    expect(issue.holds[0].status).toBe("active");
+    expect(w.fake.kittuComments(issue)).toEqual([]);
     expect(await w.retry(id, "go on", "n1")).toBe("queued");
     await w.drive();
     await w.drive();
