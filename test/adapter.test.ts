@@ -25,7 +25,7 @@ function setup() {
   const ad = mod.create(ENV, { fetch: fetchOf(fake) }) as PaperclipAdapter;
   const env = (state: unknown, o: Partial<Envelope> = {}): Envelope => ({
     v: 1, job: "sv-7", gen: 1, lease: 1, seq: 0, key: "linear:SHP-12", kind: "change", route: "shop", runner: "paperclip", repo: REPO, target: { project: PROJECT }, title: "SHP-12 Fix the export date",
-    text: "The export shows yesterday's date.", tail: ["Linear: SHP-12", "Source: kittu sv-7 linear SHP-12"], state, ...o,
+    text: "The export shows yesterday's date.", tail: ["Linear: SHP-12", "Source: linear SHP-12"], state, ...o,
   });
   /** Open the job: the issue and its state. */
   const opened = async (o: Partial<Envelope> = {}): Promise<{ issue: FakeIssue; state: PaperclipState }> => {
@@ -67,7 +67,7 @@ describe("open", () => {
     const r = await ad.open(env(null, { text: "See [Dev lead](agent://d25276b1) and user://x" }));
     const i = fake.byTask("sv-7")!;
     expect(i).toMatchObject({ title: "SHP-12 Fix the export date", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, status: "todo" });
-    expect(i.description).toContain("Linear: SHP-12\nSource: kittu sv-7 linear SHP-12");
+    expect(i.description).toContain("Linear: SHP-12\nSource: linear SHP-12");
     expect(i.description).not.toMatch(/agent:\/\/|user:\/\//);
     expect(fake.seen.find((s) => s.method === "POST")?.body).toMatchObject({ idempotencyKey: "kittu:sv-7", status: "todo" });
     expect(r).toEqual({ ref: i.identifier, url: `${PAPERCLIP_URL}/ACM/issues/${i.identifier}`, state: expect.objectContaining({ issue: i.id, key: i.identifier, cursor: null, status: "todo", lastAt: T0, said: [] }) });
