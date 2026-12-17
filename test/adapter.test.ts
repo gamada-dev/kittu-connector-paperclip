@@ -57,7 +57,7 @@ describe("settings and the route target", () => {
   });
 
   it("the adapter's code is runtime-free: no node: module, fetch and WebCrypto only (the connector Worker could host it)", () => {
-    for (const f of ["../index.ts", "../client.ts", "../translate.ts"]) expect(readFileSync(new URL(f, import.meta.url), "utf8"), f).not.toMatch(/from "node:|require\(/);
+    for (const f of ["../index.ts", "../client.ts", "../translate.ts", "../scrub.ts"]) expect(readFileSync(new URL(f, import.meta.url), "utf8"), f).not.toMatch(/from "node:|require\(/);
   });
 });
 
@@ -642,7 +642,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     fake.agentSays(leaf, "I can't run the browser check: no browser in this container.", DEV_LEAD);
     advance(WAIT_AFTER_MS);
     const q = await read(s0);
-    expect(lines(q.reports)).toEqual([`waiting ${leaf.identifier} needs you (${PAPERCLIP_URL}/ACM/issues/${leaf.identifier}):\nI can't run the browser check: no browser in this container.`]);
+    expect(lines(q.reports)).toEqual([`waiting A sub-task needs you:\nI can't run the browser check: no browser in this container.`]);
     expect(q.state.wait).toBe(leaf.id);
     const again = await read(q.state);
     expect(again.reports).toEqual([]);
@@ -683,7 +683,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     fake.agentSays(child, "Which layout?", DEV_LEAD);
     advance(WAIT_AFTER_MS);
     const q = await read(s0);
-    expect(lines(q.reports)).toEqual([expect.stringMatching(/^waiting ACM-\d+ needs you/)]);
+    expect(lines(q.reports)).toEqual([expect.stringMatching(/^waiting A sub-task needs you:/)]);
     fake.ask(issue);
     advance(WAIT_AFTER_MS);
     expect(lines((await read(q.state)).reports)).toEqual([expect.stringMatching(/^waiting SHP-166/)]);
@@ -705,7 +705,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(r.state.wait).toBe(child.id);
     advance(MIN);
     fake.agentSays(child, "No browser here: blocked.", DEV_LEAD);
-    expect(lines((await read(r.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nNo browser here: blocked\.$/s)]);
+    expect(lines((await read(r.state)).reports)).toEqual([expect.stringMatching(/needs you:\nNo browser here: blocked\.$/s)]);
   });
 
   it("a retried reply whose first attempt reached the child, after the child moved on: not posted again on the job's issue", async () => {
@@ -739,7 +739,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     advance(WAIT_AFTER_MS); // the next walk
     child.status = "blocked"; // its interaction is still pending in Paperclip
     fake.agentSays(child, "Then I need a browser.", DEV_LEAD);
-    expect(lines((await read(back.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nThen I need a browser\.$/s)]);
+    expect(lines((await read(back.state)).reports)).toEqual([expect.stringMatching(/needs you:\nThen I need a browser\.$/s)]);
   });
 
   it("M answers the job's own question while a child also waits on a person: the answer stays on the job's issue, and the child's block is reported after", async () => {
@@ -755,7 +755,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(own.status).toBe("answered");
     expect(fake.kittuComments(child)).toEqual([]);
     expect(a.state.waitSeen).toBe(q.state.waitSeen);
-    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nWhich layout\?$/s)]);
+    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you:\nWhich layout\?$/s)]);
   });
 
   it("two children blocked on a person: after M's reply to the first moves it on, the second's block is reported", async () => {
@@ -770,7 +770,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     expect(lines(q.reports)).toEqual([expect.stringMatching(/First: which layout\?$/)]);
     const a = await ad.say(env(q.state), { key: "linear:t1", sections: [{ source: "linear", text: "The compact one." }] });
     expect(child.status).toBe("todo"); // reopened by M's comment
-    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you .*\nSecond: need a device\.$/s)]);
+    expect(lines((await read(a.state)).reports)).toEqual([expect.stringMatching(/needs you:\nSecond: need a device\.$/s)]);
   });
 
   it("a retried reply whose waitLast child Paperclip no longer shows: posted on the job's issue", async () => {
@@ -786,7 +786,7 @@ describe("a child that waits on M (the job blocked on its own agents)", () => {
     child.status = "blocked"; // blocked on a person, no comment
     advance(WAIT_AFTER_MS);
     const q = await read(s0);
-    expect(lines(q.reports)).toEqual([expect.stringMatching(/needs you .*\nBlocked on a person in Paperclip\.$/s)]);
+    expect(lines(q.reports)).toEqual([expect.stringMatching(/needs you:\nBlocked on a person in Paperclip\.$/s)]);
     const st = { ...q.state, ask: "00000000-0000-4000-8000-00000000abcd", asked: "00000000-0000-4000-8000-00000000abcd", askedOver: "00000000-0000-4000-8000-00000000abcd", askIssue: null };
     const a = await ad.say(env(st), { key: "linear:n1", sections: [{ source: "linear", text: "Go ahead." }] });
     expect(fake.kittuComments(child).length).toBe(1);
@@ -1281,5 +1281,86 @@ describe("the review against Paperclip's source (routes/issues.js, issue-tree-co
     expect(o.issue.status).toBe("todo");
     void ad;
     void env;
+  });
+});
+
+describe("what is relayed says nothing of Paperclip (scrub.ts)", () => {
+  const listings = (fake: FakePaperclip) => fake.seen.filter((x) => x.method === "GET" && /^\/companies\/[^/]+\/issues\?/.test(x.path));
+
+  it("a sub-issue's key is `a sub-task` and the job's own key its origin ticket, links dropped; the state keeps the raw text", async () => {
+    const { fake, opened, read } = setup();
+    const { issue, state } = await opened();
+    const child = fake.addIssue({ parentId: issue.id });
+    const grandchild = fake.addIssue({ parentId: child.id });
+    issue.status = "in_progress";
+    const raw = `${grandchild.identifier} (/ACM/issues/${grandchild.identifier}) and [${child.identifier}](/ACM/issues/${child.identifier}) passed; reply on ${issue.identifier} (${PAPERCLIP_URL}/ACM/issues/${issue.identifier})`;
+    fake.agentSays(issue, raw);
+    const r = await read(state);
+    expect(lines(r.reports)).toEqual(["working a sub-task and a sub-task passed; reply on SHP-12 [if_active]"]);
+    expect(r.state.note).toBe(raw);
+    expect(new Set(r.state.tree)).toEqual(new Set([child.identifier, grandchild.identifier]));
+    expect(r.state.treeAt).toBe(T0);
+    expect(listings(fake)).toHaveLength(3); // one call a level, three levels
+    // a result is scrubbed too; the PR link and the state verb are not
+    fake.agentSays(issue, `Done in ${child.identifier}: https://github.com/${REPO}/pull/7 for ${issue.identifier}`);
+    issue.status = "done";
+    advance(5_000);
+    const d = await read(r.state);
+    expect(lines(d.reports)).toEqual([`pr: https://github.com/${REPO}/pull/7`, `result: Done in a sub-task: https://github.com/${REPO}/pull/7 for SHP-12`, "done"]);
+    expect(listings(fake)).toHaveLength(3); // every key was known: no listing
+  });
+
+  it("a job with no origin ticket says `this ticket`; an unknown key is left; the sub-issues are listed at most once a minute", async () => {
+    const { fake, opened, env, ad } = setup();
+    const { issue, state } = await opened({ key: "kittu:sv-7" });
+    issue.status = "in_progress";
+    fake.agentSays(issue, `${issue.identifier} waits on ACM-90`);
+    const read1 = async (s: PaperclipState) => ad.read(env(s, { key: "kittu:sv-7" }));
+    const a = await read1(state);
+    expect(lines(a.reports)).toEqual(["working this ticket waits on ACM-90 [if_active]"]);
+    expect(listings(fake)).toHaveLength(1);
+    fake.agentSays(issue, "ACM-91 too");
+    advance(10_000);
+    await read1(a.state);
+    expect(listings(fake)).toHaveLength(1); // listed 10 s ago
+    fake.agentSays(issue, "ACM-92 too");
+    advance(60_000);
+    await read1(a.state);
+    expect(listings(fake)).toHaveLength(2);
+  });
+
+  it("a failing listing keeps the old tree: the own key and the links are still scrubbed, nothing throws", async () => {
+    const { fake, opened, read } = setup();
+    const { issue, state } = await opened();
+    const child = fake.addIssue({ parentId: issue.id });
+    issue.status = "in_progress";
+    fake.agentSays(issue, `${child.identifier} (/ACM/issues/${child.identifier}) ok for ${issue.identifier}`);
+    fake.failOnce.push({ match: /^GET \/companies\/[^/]+\/issues$/, status: 500 });
+    const r = await read(state);
+    expect(lines(r.reports)).toEqual([`working ${child.identifier} ok for SHP-12 [if_active]`]);
+    expect(r.state.tree).toEqual([]);
+    expect(r.state.treeAt).toBeNull();
+  });
+
+  it("a state from before the tree fields still reads", async () => {
+    const { fake, opened, read } = setup();
+    const { issue, state } = await opened();
+    const old: Record<string, unknown> = { ...state };
+    delete old.tree;
+    delete old.treeAt;
+    issue.status = "in_progress";
+    fake.agentSays(issue, `Working on ${issue.identifier}`);
+    const r = await read(old as unknown as PaperclipState);
+    expect(lines(r.reports)).toEqual(["working Working on SHP-12 [if_active]"]);
+    expect(r.state.tree).toEqual([]);
+  });
+
+  it("a question interaction's text is scrubbed too", async () => {
+    const { fake, opened, read } = setup();
+    const { issue, state } = await opened();
+    issue.status = "in_review";
+    fake.ask(issue, { title: `${issue.identifier}: pick one` });
+    const r = await read(state);
+    expect(lines(r.reports)[0]).toMatch(/^waiting SHP-12: pick one\n/);
   });
 });
