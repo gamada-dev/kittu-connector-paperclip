@@ -1310,7 +1310,7 @@ describe("what is relayed says nothing of Paperclip (scrub.ts)", () => {
     expect(listings(fake)).toHaveLength(3); // every key was known: no listing
   });
 
-  it("a job with no origin ticket says `this ticket`; an unknown key is left; the sub-issues are listed at most once a minute", async () => {
+  it("a job with no origin ticket says `this ticket`; an unknown key is left; the sub-issues are listed again only after TREE_EVERY_MS (5 s)", async () => {
     const { fake, opened, env, ad } = setup();
     const { issue, state } = await opened({ key: "kittu:sv-7" });
     issue.status = "in_progress";
@@ -1320,11 +1320,11 @@ describe("what is relayed says nothing of Paperclip (scrub.ts)", () => {
     expect(lines(a.reports)).toEqual(["working this ticket waits on ACM-90 [if_active]"]);
     expect(listings(fake)).toHaveLength(1);
     fake.agentSays(issue, "ACM-91 too");
-    advance(10_000);
+    advance(2_000);
     await read1(a.state);
-    expect(listings(fake)).toHaveLength(1); // listed 10 s ago
+    expect(listings(fake)).toHaveLength(1); // listed 2 s ago
     fake.agentSays(issue, "ACM-92 too");
-    advance(60_000);
+    advance(30_000);
     await read1(a.state);
     expect(listings(fake)).toHaveLength(2);
   });
@@ -1340,6 +1340,30 @@ describe("what is relayed says nothing of Paperclip (scrub.ts)", () => {
     expect(lines(r.reports)).toEqual([`working ${child.identifier} ok for SHP-12 [if_active]`]);
     expect(r.state.tree).toEqual([]);
     expect(r.state.treeAt).toBeNull();
+  });
+
+  it("a Paperclip that ignores `parentIds` (the whole company listed): only the rows of the parents asked for count, so another issue's key stays", async () => {
+    const { fake, opened, read } = setup();
+    const { issue, state } = await opened();
+    const child = fake.addIssue({ parentId: issue.id });
+    const other = fake.addIssue({});
+    fake.ignoreParentIds = true;
+    issue.status = "in_progress";
+    fake.agentSays(issue, `${child.identifier} and ${other.identifier}`);
+    const r = await read(state);
+    expect(lines(r.reports)).toEqual([`working a sub-task and ${other.identifier} [if_active]`]);
+    expect(r.state.tree).toEqual([child.identifier]);
+  });
+
+  it("taking a link out never builds a `follow-up=` timer token that clean broke", async () => {
+    for (const body of ["follow-up[](/issues/ACM-1)=2h rest", "follow-up (/ACM/issues/ACM-1)=2h rest"]) {
+      const { fake, opened, read } = setup();
+      const { issue, state } = await opened();
+      issue.status = "in_review";
+      fake.agentSays(issue, body);
+      const r = await read(state);
+      for (const l of lines(r.reports)) expect(l).not.toMatch(/follow-up=/i);
+    }
   });
 
   it("a state from before the tree fields still reads", async () => {

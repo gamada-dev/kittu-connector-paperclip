@@ -9,7 +9,13 @@ describe("scrub", () => {
   it("the job's own key is its origin ticket, or `this ticket` without one", () => {
     expect(scrub('reply "approve" on ABC-54', ctx())).toBe('reply "approve" on ABC-182');
     expect(scrub("ABC-54 is done", ctx({ origin: null }))).toBe("this ticket is done");
-    expect(scrub("ABC-54 is done", ctx({ origin: "ABC-54" }))).toBe("this ticket is done");
+    expect(scrub("ABC-54 is done", ctx({ origin: "ABC-54" }))).toBe("ABC-54 is done"); // the origin's own key always stays
+    expect(scrub("ABC-182 and ABC-55", ctx({ tree: new Set(["ABC-182", "ABC-55"]) }))).toBe("ABC-182 and a sub-task"); // a sub-issue key equal to the origin's: the origin wins
+  });
+
+  it("a path with `issues/` that is not a Paperclip issue page stays", () => {
+    for (const s of ["GET /api/issues/123/comments fails", "edited ~/code/issues/list.ts", "see /src/issues/handler.ts", "https://github.com/o/r/issues/5"]) expect(scrub(s, ctx())).toBe(s);
+    expect(scrub("see /ABC/issues/0b7c6d1e-1a2b-4c3d-8e9f-001122334455 now", ctx())).toBe("see  now");
   });
 
   it("a key of the job's sub-issues is `a sub-task`; an unknown key, even of the same prefix, stays (it may be a real tracker key)", () => {

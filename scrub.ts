@@ -41,14 +41,14 @@ export function keysIn(text: string): string[] {
 
 export function scrub(text: string, ctx: ScrubCtx): string {
   const base = ctx.base ? esc(ctx.base.replace(/\/+$/, "")) : "";
-  // a Paperclip UI path (`/<prefix>/issues/<key>...`, the prefix optional), or anything under the Paperclip origin
-  const issuePath = "/(?:[A-Za-z][A-Za-z0-9]*/)?issues/[\\w-]+(?:[^\\s)\\]]*[\\w/#=-])?";
+  // a Paperclip UI path (`/<prefix>/issues/<key or uuid>...`, the prefix optional; `/api/issues/123` or `src/issues/x.ts` is not one), or anything under the Paperclip origin
+  const issuePath = "/(?:[A-Za-z][A-Za-z0-9]*/)?issues/(?:[A-Z][A-Z0-9]*-\\d+|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?!\\w|\\.\\w)(?:[^\\s)\\]]*[\\w/#=-])?";
   const target = base ? `(?:${base}(?![\\w-]|\\.\\w)(?:/(?:[^\\s)\\]]*[\\w/#=-])?)?|${issuePath})` : issuePath;
   const link = new RegExp(`\\[([^\\]\\n]*)\\]\\(\\s*${target}\\s*\\)`, "g");
   const paren = new RegExp(`[ \\t]*\\(\\s*${target}\\s*\\)`, "g");
   const bare = new RegExp(`(?<![\\w/.:-])${target}`, "g");
   const key = new RegExp(KEY_SRC, "g");
-  const swap = (k: string): string => (k === ctx.own ? (ctx.origin && ctx.origin !== k ? ctx.origin : "this ticket") : ctx.tree.has(k) ? "a sub-task" : k);
+  const swap = (k: string): string => (k === ctx.origin ? k : k === ctx.own ? (ctx.origin && ctx.origin !== k ? ctx.origin : "this ticket") : ctx.tree.has(k) ? "a sub-task" : k);
   // links first (a link's label is text again), then keys, outside code spans and the remaining URLs
   return text
     .split(CODE)

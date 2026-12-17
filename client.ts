@@ -216,7 +216,9 @@ export class PaperclipClient {
       const next: string[] = [];
       for (let k = 0; k < level.length && out.length < max; k += 100) {
         const rows = await this.need("GET", `/companies/${this.c.company}/issues?view=index&limit=${max}&parentIds=${level.slice(k, k + 100).join(",")}`);
-        for (const r of (Array.isArray(rows) ? rows : []).map(obj)) {
+        const asked = level.slice(k, k + 100);
+        // only rows of the parents asked for: a Paperclip that ignores `parentIds` answers the whole company
+        for (const r of (Array.isArray(rows) ? rows : []).map(obj).filter((r) => asked.includes(str(r.parentId)))) {
           if (UUID.test(str(r.id)) && out.length < max) next.push(str(r.id));
           if (str(r.identifier) && out.length < max) out.push(str(r.identifier));
         }

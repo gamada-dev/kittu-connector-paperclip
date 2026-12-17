@@ -8,7 +8,7 @@
 // stay so (a person's comment reopens it), and its own pause released before it speaks. Paperclip can be down, or the machine an agent runs on offline, so a quiet or unreachable runner is a stalled state the task waits in, never a failure. Nothing here logs a comment, a token or a body.
 import { AdapterError, type AdapterModule, type Envelope, type Health, type ReportBody, type RunnerAdapter, type Say } from "./contract.ts";
 import { PaperclipClient, paperclipConfig, RunnerError, uuidv5, UUID, type Comment, type Issue } from "./client.ts";
-import { askAnswers, askText, chatter, CHECK_MS, COST_EVERY, GONE_CONFIRM_MS, neutralise, PAGE, PAGES, PARKED, POLL_MS, prUrlOf, QUESTION_FRAME, REPLY_SOURCES, RESUMABLE, sameAnswers, sayText, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, waitLine, WALK_MAX, type Ask } from "./translate.ts";
+import { askAnswers, askText, chatter, clean, CHECK_MS, COST_EVERY, GONE_CONFIRM_MS, neutralise, PAGE, PAGES, PARKED, POLL_MS, prUrlOf, QUESTION_FRAME, REPLY_SOURCES, RESUMABLE, sameAnswers, sayText, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, waitLine, WALK_MAX, type Ask } from "./translate.ts";
 import { keysIn, originOf, scrub } from "./scrub.ts";
 
 export interface PaperclipState {
@@ -86,8 +86,9 @@ const ASK_STATUSES = new Set(["in_review", "blocked"]);
 const NOTE_MAX = 4000;
 const SAID_MAX = 20;
 const TREE_MAX = 200;
-/** The descendants are listed again only when a text names a key not known yet, and not sooner than this after the last listing. */
-const TREE_EVERY_MS = 60_000;
+/** The descendants are listed again only when a text names a key not known yet, and not sooner than this after the last listing: below POLL_MS, so it only spares the 1 s re-read of a
+ * long comment page, and a sub-issue made since the last poll is listed before its key goes out. */
+const TREE_EVERY_MS = 5_000;
 const PRS_MAX = 10;
 const STALL_LINE = "blocked Paperclip has not worked on this issue for 2 hours: Paperclip may be down, or the agent's machine may be offline. It goes on by itself when the agents are back.";
 
@@ -449,11 +450,14 @@ export class PaperclipAdapter implements RunnerAdapter {
       try {
         for (const k of await this.c.descendants(st.issue)) tree.add(k);
         state.treeAt = now;
-      } catch {} // best-effort: the keys known so far, and the links, are still scrubbed
+      } catch (e) {
+        if (e instanceof RunnerError && !e.retryable) state.treeAt = now; // an older Paperclip without the listing: not asked again until TREE_EVERY_MS
+      } // best-effort: the keys known so far, and the links, are still scrubbed
     }
     state.tree = [...tree].slice(-TREE_MAX);
     const ctx = { own: st.key, origin, tree, base: this.c.c.url };
-    for (const [n, r] of reports.entries()) if (r.kind === "state") reports[n] = { ...r, line: scrub(r.line, ctx) }; else if (r.kind === "result") reports[n] = { kind: "result", text: scrub(r.text, ctx) };
+    // a state line is cleaned again: taking a link out can join a `follow-up=` that clean broke
+    for (const [n, r] of reports.entries()) if (r.kind === "state") reports[n] = { ...r, line: clean(scrub(r.line, ctx)) }; else if (r.kind === "result") reports[n] = { kind: "result", text: scrub(r.text, ctx) };
     const nextMs = more ? 1000 : parkedAt !== null && now - parkedAt > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS;
     return { reports, state, nextMs };
   }

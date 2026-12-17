@@ -128,6 +128,8 @@ export class FakePaperclip {
   noHolds = false;
   /** The board key's user cannot see the company (its access was removed): GET /companies/:id answers 403, and every issue route 404 "Issue not found", as Paperclip does. */
   companyDenied = false;
+  /** An older Paperclip that ignores `parentIds`: the listing answers every issue of the company. */
+  ignoreParentIds = false;
   /** The redirect mode of every fetch made through fetchOf. */
   readonly redirects = new Set<string>();
   private clock = Date.parse("2026-12-04T00:00:00Z");
@@ -218,6 +220,7 @@ export class FakePaperclip {
     if ((m = /^\/companies\/([^/]+)\/issues$/.exec(path)) && method === "GET") {
       // the listing by parent (`parentIds`, 1 to 100 UUIDs, view index or rows), the only filter the adapter uses
       const parents = (q.get("parentIds") ?? "").split(",").filter(Boolean);
+      if (this.ignoreParentIds) return j([...this.issues.values()].map((x) => this.view(x)));
       if (m[1] !== COMPANY || !parents.length || parents.length > 100 || !["index", "rows"].includes(q.get("view") ?? "")) return j({ error: "Validation error" }, 400);
       return j([...this.issues.values()].filter((x) => x.parentId && parents.includes(x.parentId)).map((x) => this.view(x)));
     }
