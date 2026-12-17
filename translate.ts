@@ -128,8 +128,8 @@ export function statusReports(s: Seen): ReportBody[] {
   return [{ kind: "state", line: `working ${line}`.trim(), if_active: true }];
 }
 
-/** A child issue (`key`, its page `url`) blocked on M: the question with its newest agent comment. */
-export const waitLine = (key: string, url: string, body: string): string => `waiting ${clean(key)} needs you (${url}):\n${clean(body.trim()).slice(0, 4000)}`.trim();
+/** A child issue blocked on M: the question with its newest agent comment. Neither its key nor its page goes out: they are Paperclip's, and mean nothing to M. */
+export const waitLine = (body: string): string => `waiting A sub-task needs you:\n${clean(body.trim()).slice(0, 4000)}`.trim();
 
 /** An agent's question to M, raised as a Paperclip thread interaction of kind `ask_user_questions` (not a comment): Paperclip moves the issue to in_review (or blocked) while it waits. */
 export interface AskOption {

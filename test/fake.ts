@@ -55,6 +55,8 @@ export interface FakeIssue {
   description: string;
   status: string;
   projectId: string;
+  /** The parent issue (the company listing's `parentIds` filter). */
+  parentId: string | null;
   assigneeAgentId: string | null;
   comments: FakeComment[];
   costCents: number;
@@ -126,13 +128,15 @@ export class FakePaperclip {
   noHolds = false;
   /** The board key's user cannot see the company (its access was removed): GET /companies/:id answers 403, and every issue route 404 "Issue not found", as Paperclip does. */
   companyDenied = false;
+  /** An older Paperclip that ignores `parentIds`: the listing answers every issue of the company. */
+  ignoreParentIds = false;
   /** The redirect mode of every fetch made through fetchOf. */
   readonly redirects = new Set<string>();
   private clock = Date.parse("2026-12-04T00:00:00Z");
 
   addIssue(o: Partial<FakeIssue> = {}): FakeIssue {
     const i: FakeIssue = {
-      id: id(), identifier: `ACM-${this.issues.size + 1}`, title: "x", description: "", status: "todo", projectId: PROJECT, assigneeAgentId: KITTU_AGENT, comments: [], costCents: 0, runtimeMs: 0, runCount: 0,
+      id: id(), identifier: `ACM-${this.issues.size + 1}`, title: "x", description: "", status: "todo", projectId: PROJECT, parentId: null, assigneeAgentId: KITTU_AGENT, comments: [], costCents: 0, runtimeMs: 0, runCount: 0,
       unblockDescriptor: null, blockedBy: [], holds: [], wakes: 0, executionBlocker: null, activeRecoveryAction: null, workProducts: [], interactions: [], ...o,
     };
     this.issues.set(i.id, i);
@@ -213,6 +217,13 @@ export class FakePaperclip {
       return m[1] === COMPANY ? j({ id: COMPANY, name: "Acme", issuePrefix: "ACM" }) : j({ error: "Company not found" }, 404);
     }
     if (this.companyDenied && path.startsWith("/issues/")) return j({ error: "Issue not found" }, 404);
+    if ((m = /^\/companies\/([^/]+)\/issues$/.exec(path)) && method === "GET") {
+      // the listing by parent (`parentIds`, 1 to 100 UUIDs, view index or rows), the only filter the adapter uses
+      const parents = (q.get("parentIds") ?? "").split(",").filter(Boolean);
+      if (this.ignoreParentIds) return j([...this.issues.values()].map((x) => this.view(x)));
+      if (m[1] !== COMPANY || !parents.length || parents.length > 100 || !["index", "rows"].includes(q.get("view") ?? "")) return j({ error: "Validation error" }, 400);
+      return j([...this.issues.values()].filter((x) => x.parentId && parents.includes(x.parentId)).map((x) => this.view(x)));
+    }
     if ((m = /^\/companies\/([^/]+)\/issues$/.exec(path)) && method === "POST") {
       if (m[1] !== COMPANY) return j({ error: "Forbidden" }, 403);
       const key = typeof body?.idempotencyKey === "string" ? body.idempotencyKey : null;
@@ -337,7 +348,7 @@ export class FakePaperclip {
 
   private view(i: FakeIssue): Record<string, unknown> {
     return {
-      id: i.id, companyId: COMPANY, identifier: i.identifier, title: i.title, description: i.description, status: i.status, projectId: i.projectId, assigneeAgentId: i.assigneeAgentId, unblockDescriptor: i.unblockDescriptor,
+      id: i.id, companyId: COMPANY, identifier: i.identifier, title: i.title, description: i.description, status: i.status, projectId: i.projectId, parentId: i.parentId, assigneeAgentId: i.assigneeAgentId, unblockDescriptor: i.unblockDescriptor,
       workProducts: i.workProducts.map((w) => ({ ...w, companyId: COMPANY, issueId: i.id, status: "active" })),
     };
   }

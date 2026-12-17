@@ -8,7 +8,8 @@
 // stay so (a person's comment reopens it), and its own pause released before it speaks. Paperclip can be down, or the machine an agent runs on offline, so a quiet or unreachable runner is a stalled state the task waits in, never a failure. Nothing here logs a comment, a token or a body.
 import { AdapterError, type AdapterModule, type Envelope, type Health, type ReportBody, type RunnerAdapter, type Say } from "./contract.ts";
 import { PaperclipClient, paperclipConfig, RunnerError, uuidv5, UUID, type Comment, type Issue } from "./client.ts";
-import { askAnswers, askText, chatter, CHECK_MS, COST_EVERY, GONE_CONFIRM_MS, neutralise, PAGE, PAGES, PARKED, POLL_MS, prUrlOf, QUESTION_FRAME, REPLY_SOURCES, RESUMABLE, sameAnswers, sayText, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, waitLine, WALK_MAX, type Ask } from "./translate.ts";
+import { askAnswers, askText, chatter, clean, CHECK_MS, COST_EVERY, GONE_CONFIRM_MS, neutralise, PAGE, PAGES, PARKED, POLL_MS, prUrlOf, QUESTION_FRAME, REPLY_SOURCES, RESUMABLE, sameAnswers, sayText, SLOW_AFTER_MS, SLOW_POLL_MS, STALL_MS, statusReports, WAIT_AFTER_MS, waitLine, WALK_MAX, type Ask } from "./translate.ts";
+import { keysIn, originOf, scrub } from "./scrub.ts";
 
 export interface PaperclipState {
   issue: string;
@@ -66,6 +67,10 @@ export interface PaperclipState {
   walkedAt: number | null;
   /** The unproven gate was reported (a change job's done with no PR known): a later done ends the job as usual. */
   unproven?: boolean;
+  /** The keys of the job's descendant issues (read from Paperclip, and the child a walk found waiting): what a relayed text calls "a sub-task" (scrub.ts). */
+  tree: string[];
+  /** When the descendants were last listed (null: never). */
+  treeAt: number | null;
 }
 
 /** A child down a job's open blockers that waits on M: its question interactions when one is pending, else its newest agent comment. */
@@ -80,6 +85,10 @@ const ASK_STATUSES = new Set(["in_review", "blocked"]);
 
 const NOTE_MAX = 4000;
 const SAID_MAX = 20;
+const TREE_MAX = 200;
+/** The descendants are listed again only when a text names a key not known yet, and not sooner than this after the last listing: below POLL_MS, so it only spares the 1 s re-read of a
+ * long comment page, and a sub-issue made since the last poll is listed before its key goes out. */
+const TREE_EVERY_MS = 5_000;
 const PRS_MAX = 10;
 const STALL_LINE = "blocked Paperclip has not worked on this issue for 2 hours: Paperclip may be down, or the agent's machine may be offline. It goes on by itself when the agents are back.";
 
@@ -99,6 +108,7 @@ const stateOf = (j: Envelope): PaperclipState | null => {
     askIssue: typeof s.askIssue === "string" && UUID.test(s.askIssue) ? s.askIssue : null, wait: typeof s.wait === "string" && UUID.test(s.wait) ? s.wait : null,
     waitSeen: typeof s.waitSeen === "string" ? s.waitSeen.slice(0, 100) : null, waitLast: typeof s.waitLast === "string" && UUID.test(s.waitLast) ? s.waitLast : null,
     walkedAt: typeof s.walkedAt === "number" ? s.walkedAt : null, ...(s.unproven === true ? { unproven: true } : {}),
+    tree: Array.isArray(s.tree) ? s.tree.filter((k): k is string => typeof k === "string").slice(-TREE_MAX) : [], treeAt: typeof s.treeAt === "number" ? s.treeAt : null,
   };
 };
 
@@ -162,7 +172,7 @@ export class PaperclipAdapter implements RunnerAdapter {
       const text = j.kind === "question" ? `${QUESTION_FRAME}\n\n${j.text}` : j.text;
       const description = `${neutralise(text)}${j.tail.length ? `\n\n${j.tail.map(neutralise).join("\n")}` : ""}`;
       const i = await this.c.open({ task: j.job, project, title: neutralise(j.title), description });
-      const state: PaperclipState = { issue: i.id, key: i.key, cursor: null, status: i.status, costCents: 0, runtimeMs: 0, reads: 0, lastAt: this.now(), stalledAt: null, parkedAt: null, note: "", result: "", agentBlocked: false, pr: null, prs: [], said: [], hold: null, halted: null, ask: null, asked: null, askedOver: null, answered: null, askIssue: null, wait: null, waitSeen: null, waitLast: null, walkedAt: null };
+      const state: PaperclipState = { issue: i.id, key: i.key, cursor: null, status: i.status, costCents: 0, runtimeMs: 0, reads: 0, lastAt: this.now(), stalledAt: null, parkedAt: null, note: "", result: "", agentBlocked: false, pr: null, prs: [], said: [], hold: null, halted: null, ask: null, asked: null, askedOver: null, answered: null, askIssue: null, wait: null, waitSeen: null, waitLast: null, walkedAt: null, tree: [], treeAt: null };
       return { ref: i.key || i.id, url: i.url, state };
     });
   }
@@ -394,7 +404,7 @@ export class PaperclipAdapter implements RunnerAdapter {
       const c = waiting.comment ?? null;
       const seen = `${waiting.issue.id}:${c?.id ?? ""}`;
       lines = lines.filter((r) => r.kind !== "state");
-      if (seen !== st.waitSeen) lines.push({ kind: "state", line: waitLine(waiting.issue.key, waiting.issue.url, c?.body || "Blocked on a person in Paperclip.") });
+      if (seen !== st.waitSeen) lines.push({ kind: "state", line: waitLine(c?.body || "Blocked on a person in Paperclip.") });
       waitSeen = seen;
     } else if (waiting === null && st.wait !== null && issue.status === "blocked" && agentBlocked && !lines.some((r) => r.kind === "state")) lines.push({ kind: "state", line: "working Paperclip is working on the issue again" });
     reports.push(...lines.filter((r) => r.kind !== "gone"));
@@ -430,6 +440,24 @@ export class PaperclipAdapter implements RunnerAdapter {
       ask, asked, askIssue: asked === null ? null : askedOn, wait, waitSeen, waitLast: wait ?? st.waitLast, walkedAt, ...(unproven || st.unproven === true ? { unproven: true } : {}),
     };
     delete state.missingAt;
+    // what goes out says nothing of Paperclip: its links, the job's own key, the keys of its sub-issues (the state keeps the raw text)
+    const origin = originOf(j.key);
+    const tree = new Set(st.tree);
+    if (waiting) tree.add(waiting.issue.key);
+    const texts = (): string[] => reports.flatMap((r) => (r.kind === "state" ? [r.line] : r.kind === "result" ? [r.text] : []));
+    const unknown = (): boolean => texts().some((t) => keysIn(t).some((k) => k !== st.key && k !== origin && !tree.has(k)));
+    if (unknown() && (st.treeAt === null || now - st.treeAt >= TREE_EVERY_MS)) {
+      try {
+        for (const k of await this.c.descendants(st.issue)) tree.add(k);
+        state.treeAt = now;
+      } catch (e) {
+        if (e instanceof RunnerError && !e.retryable) state.treeAt = now; // an older Paperclip without the listing: not asked again until TREE_EVERY_MS
+      } // best-effort: the keys known so far, and the links, are still scrubbed
+    }
+    state.tree = [...tree].slice(-TREE_MAX);
+    const ctx = { own: st.key, origin, tree, base: this.c.c.url };
+    // a state line is cleaned again: taking a link out can join a `follow-up=` that clean broke
+    for (const [n, r] of reports.entries()) if (r.kind === "state") reports[n] = { ...r, line: clean(scrub(r.line, ctx)) }; else if (r.kind === "result") reports[n] = { kind: "result", text: scrub(r.text, ctx) };
     const nextMs = more ? 1000 : parkedAt !== null && now - parkedAt > SLOW_AFTER_MS ? SLOW_POLL_MS : POLL_MS;
     return { reports, state, nextMs };
   }

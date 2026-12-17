@@ -208,6 +208,26 @@ export class PaperclipClient {
     }));
   }
 
+  /** The identifiers of the issue's descendants (children, then theirs: at most 3 levels and `max` issues), as Paperclip lists them by parent (`parentIds`, 100 a call). Throws on a failed call. */
+  async descendants(root: string, max = 200): Promise<string[]> {
+    const out: string[] = [];
+    let level = [uuid(root)];
+    for (let depth = 0; depth < 3 && level.length && out.length < max; depth++) {
+      const next: string[] = [];
+      for (let k = 0; k < level.length && out.length < max; k += 100) {
+        const rows = await this.need("GET", `/companies/${this.c.company}/issues?view=index&limit=${max}&parentIds=${level.slice(k, k + 100).join(",")}`);
+        const asked = level.slice(k, k + 100);
+        // only rows of the parents asked for: a Paperclip that ignores `parentIds` answers the whole company
+        for (const r of (Array.isArray(rows) ? rows : []).map(obj).filter((r) => asked.includes(str(r.parentId)))) {
+          if (UUID.test(str(r.id)) && out.length < max) next.push(str(r.id));
+          if (str(r.identifier) && out.length < max) out.push(str(r.identifier));
+        }
+      }
+      level = next;
+    }
+    return out;
+  }
+
   /** The issue tree's cost (cents; 0 under a subscription) and run time (ms, children included: it grows while any run of the tree runs). */
   async cost(id: string): Promise<{ cents: number; runtimeMs: number; runs: number }> {
     const s = obj(await this.need("GET", `/issues/${uuid(id)}/cost-summary`));

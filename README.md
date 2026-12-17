@@ -7,11 +7,13 @@ A connector plugin for Kittu: it runs Kittu jobs on Paperclip. Each job becomes 
 | `todo`, `in_progress`, `backlog` | working (the agents' newest comment is the state line) |
 | `in_review` | a review gate: the task waits for its owner |
 | `blocked` on a person, or a pending `ask_user_questions` interaction | a question |
-| `blocked` on its own agents, and a child down its open blockers waits on a person (its pending question, or blocked on a person) | that child's question, with its link; checked once the issue is quiet for 5 minutes |
+| `blocked` on its own agents, and a child down its open blockers waits on a person (its pending question, or blocked on a person) | that child's question (no key, no link); checked once the issue is quiet for 5 minutes |
 | `done` | the result (the agents' last comment; the pull request link from the issue or a comment). A code-change job's first `done` with no pull request known is a review gate instead, saying no PR was found: M's reply reopens the issue for the agents, and their next `done` (or a PR found meanwhile) ends the job |
 | `cancelled` by a person | gone: the task is cancelled |
 
-A reply from Linear, Slack or GitHub arrives as one labelled comment ("Reply from Linear (via Kittu):") that wakes the assignee; an answer to a pending question goes to the interaction. While a child waits on its owner, the reply goes to that child (its question, or a comment that wakes its agent); a review, checks or merge notice still goes to the job's issue. A cancel is a tree hold `cancel`; over the cost cap, or a Stop in Kittu (a pause, the stop's `why: "pause"`), a tree hold `pause` that the next reply releases (a merge notice while it holds is not posted and releases nothing). When Paperclip or an agent's machine is unreachable for 2 hours (no work anywhere in the issue's tree, and no child waiting on its owner), the task is blocked with a stall line and goes on by itself when the agents are back. Nothing logs a token, a comment or an issue body.
+What goes out says nothing of Paperclip (`scrub.ts`): its issue links go, the job's own key becomes the origin ticket (or "this ticket"), and a key of the job's sub-issues (listed by parent, best-effort) becomes "a sub-task", whatever the company prefix. Known limits: a key inside a code span stays; a Paperclip URL on another host than `PAPERCLIP_URL` stays; with the same prefix as the tracker, a real ticket key equal to a sub-issue's key reads "a sub-task"; a bare link taken out of a sentence leaves its spaces.
+
+A reply from Linear, Slack or GitHub arrives as one labelled comment ("Reply from Linear (via Kittu):") that wakes the assignee; an answer to a pending question goes to the interaction. While a child waits on its owner, the reply goes to that child (its question, or a comment that wakes its agent); a review, checks or merge notice still goes to the job's issue. A cancel is a tree hold `cancel`; over the cost cap, or a Stop in Kittu (a pause, the stop's `why: "pause"`), a tree hold `pause` that the next reply releases (a merge notice while it holds is not posted and releases nothing). When Paperclip or an agent's machine is unreachable for 2 hours (no work anywhere in the issue's tree, and no child waiting on its owner), the task is blocked with a stall line and goes on by itself when the agents are back. What goes out to Linear and Slack says nothing of Paperclip: its links are dropped, the job's own key becomes its origin ticket ("this ticket" when it has none), and the keys of its sub-issues become "a sub-task" (`scrub.ts`; a key it does not know, a branch name, a PR number or text in code is left as it is). The sub-issues are listed from Paperclip only when a text names a key not known yet. Nothing logs a token, a comment or an issue body.
 
 ## Files
 
@@ -20,6 +22,7 @@ A reply from Linear, Slack or GitHub arrives as one labelled comment ("Reply fro
 | `index.ts` | the plugin module (`export default`: kind `paperclip`, its secrets, the route target check, `create`) and the adapter |
 | `client.ts` | the Paperclip REST client (board API key as Bearer token, https only, no redirect followed) |
 | `translate.ts` | pure: the issue's status and comments as Kittu reports, and Kittu's says as Paperclip comments |
+| `scrub.ts` | pure: takes Paperclip's links and keys out of the text a read relays |
 | `contract.ts` | a byte copy of Kittu's `connector/src/adapter.ts` (the runner contract); the only thing the plugin imports from Kittu |
 | `env.tpl` | the plugin's settings, with placeholders (below) |
 | `test/adapter.test.ts`, `test/fake.ts` | the plugin's own suite, against a fake Paperclip server |
